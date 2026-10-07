@@ -1,0 +1,11 @@
+Cuaderno profesional - 35 en existencia a $38.50
+Pegamento en barra - 25 en existencia a $22.00 (caduca el 31/03/2027)
+Caja de plumas azules - 12 en existencia a $64.00
+Valor del inventario: $2665.50
+Venta registrada: 3 piezas de la posición 2
+Aviso: No existe un producto en la posición 7
+Aviso: No existe un producto en la posición -1
+Sin existencias: Se pidieron 30 de Pegamento en barra y solo hay 25
+Venta registrada: 25 piezas de la posición 1
+Papelería Central del Bajío (tel. 449 915 2040)
+El almacén cerró sin caerse

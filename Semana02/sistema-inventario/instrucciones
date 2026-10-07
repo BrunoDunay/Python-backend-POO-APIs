@@ -1,0 +1,80 @@
+RETO: Inventario de una tienda — 20 minutos
+
+Mismo patrón que GestorDeTareas, dominio nuevo. Tú lo escribes, yo NO
+te voy a dar el código todavía.
+
+Crea dos archivos: producto.py e inventario.py
+
+--- producto.py ---
+Clase Producto con:
+  - Constructor que recibe: nombre, precio, cantidad
+  - valor_total()          -> REGRESA precio * cantidad (no imprime)
+  - vender(unidades)       -> le resta unidades a su propia cantidad
+
+--- inventario.py ---
+Clase Inventario con:
+  - Constructor que recibe: sucursal. Crea además su lista interna
+    _productos, vacía.
+  - agregar_producto(nombre, precio, cantidad)
+        -> crea un objeto Producto y lo mete a la lista
+  - listar_productos()
+        -> imprime una línea por producto, con este formato exacto:
+           Teclado - $450 x 10 = $4500
+
+REGLAS
+  1. Inventario NUNCA modifica producto.cantidad directamente.
+     Le pide al producto que se venda él mismo.
+  2. La lista _productos se crea DENTRO del constructor.
+  3. Nada de variables globales.
+
+CÓMO SABER SI YA ESTÁ BIEN
+Copia este archivo tal cual como main.py y córrelo. Tu código está
+correcto cuando el output sea EXACTAMENTE el de abajo.
+
+# main.py
+from inventario import Inventario
+
+centro = Inventario("Centro")
+centro.agregar_producto("Teclado", 450, 10)
+centro.agregar_producto("Mouse", 250, 4)
+centro.listar_productos()
+
+Output esperado:
+Teclado - $450 x 10 = $4500
+Mouse - $250 x 4 = $1000
+
+============================================================
+PARTE 2 — solo si ya te corrió la Parte 1
+
+Agrégale a Inventario:
+  - buscar(nombre)
+        -> REGRESA el objeto Producto que tenga ese nombre.
+           Si no existe ninguno, regresa None.
+  - vender(nombre, unidades)
+        -> usa buscar(). Si no existe el producto, imprime:
+           No existe Monitor en Centro
+           Si existe, le pide al producto que se venda.
+
+Prueba de la Parte 2 (agrégala a main.py):
+
+centro.vender("Mouse", 3)
+centro.vender("Monitor", 1)
+print("---")
+centro.listar_productos()
+
+Output esperado completo:
+Teclado - $450 x 10 = $4500
+Mouse - $250 x 4 = $1000
+No existe Monitor en Centro
+---
+Teclado - $450 x 10 = $4500
+Mouse - $250 x 1 = $250
+
+============================================================
+SI TERMINAS LAS DOS PARTES, elige uno:
+  a) Inventario.total_inventario() -> regresa la suma de los
+     valor_total() de todos los productos.
+  b) Producto.vender() que NO permita dejar la cantidad en negativo:
+     si piden más de lo que hay, imprime un aviso y no cambia nada.
+  c) Inventario.producto_mas_caro() -> regresa el Producto más caro,
+     o None si el inventario está vacío.
