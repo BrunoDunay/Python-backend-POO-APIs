@@ -1,4 +1,4 @@
-from Semana01.task import Task
+from task import Task
 
 class GestorDeTareas:
     def __init__(self):

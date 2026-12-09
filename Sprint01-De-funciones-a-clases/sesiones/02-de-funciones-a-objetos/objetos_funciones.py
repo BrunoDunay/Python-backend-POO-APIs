@@ -1,4 +1,4 @@
-from Semana02.gestor_de_tareas import GestorDeTareas
+from gestor_de_tareas import GestorDeTareas
 
 tareasKarla= GestorDeTareas()
 tareasKarla.agregar_tarea("Lavar trastes")

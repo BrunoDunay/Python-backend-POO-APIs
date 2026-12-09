@@ -1,6 +1,10 @@
 from tarea import Tarea
 from tarea_urgente import TareaUrgente
-from main import TareaNoEncontradaError
+
+
+class TareaNoEncontradaError(Exception):
+    pass
+
 
 class GestorDeTareas:
     def __init__(self):
@@ -18,12 +22,12 @@ class GestorDeTareas:
 
     def marcar_completada(self, indice):
         if indice >= len(self.tareas):
-            raise TareaNoEncontradaError("No existe una tarea con el {indice}")
-        self.tareas[indice].completar()
+            raise TareaNoEncontradaError(f"No existe una tarea en la posición {indice}")
+        self.tareas[indice].completed()
 
     def asignar_responsable(self, indice, responsable):
         if indice >= len(self.tareas):
-            raise TareaNoEncontradaError("No existe una tarea con el {indice}")
+            raise TareaNoEncontradaError(f"No existe una tarea en la posición {indice}")
         self.tareas[indice].asignar(responsable)
 
     def total_pendientes(self):
