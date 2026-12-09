@@ -1,2 +1,0 @@
-class LibroNoEncontradoError(Exception):
-    pass
