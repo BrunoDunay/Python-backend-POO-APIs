@@ -1,0 +1,174 @@
+# Diagnóstico · La API que se contradice a sí misma
+
+# PASO 1. SÍNTOMA. Lo que reproduje con diagnostico.py:
+# - la tabla antes del envío:
+#  tareas_en_la_tabla
+# --------------------
+#                   3
+# (1 row)
+# - el envío y la lista:
+# $ uvicorn diagnostico:app --reload
+# INFO:     Will watch for changes in these directories: ['.../10-diagnostico-api-que-se-contradice']
+# INFO:     Uvicorn running on http://127.0.0.1:8123 (Press CTRL+C to quit)
+# INFO:     Started reloader process [19076] using StatReload
+# INFO:     Started server process [17636]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > POST /tareas {"descripcion": "Mandar el corte a Contabilidad", "alumno_id": 1}
+# < 201  {"id":4,"descripcion":"Mandar el corte a Contabilidad","completada":false,"alumno_id":1,"tipo":"normal","fecha_limite":null}
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true,"alumno_id":1,"tipo":"normal","fecha_limite":null},{"id":2,"descripcion":"Depositar la nómina","completada":false,"alumno_id":1,"tipo":"urgente","fecha_limite":"jueves"},{"id":3,"descripcion":"Pagar a los proveedores","completada":false,"alumno_id":2,"tipo":"normal","fecha_limite":null}]
+# ^C
+# INFO:     127.0.0.1:64518 - "POST /tareas HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:64520 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [17636]
+# - la tabla después del envío:
+#  tareas_en_la_tabla
+# --------------------
+#                   3
+# (1 row)
+# El envío dice 201 con un número nuevo, pero ni la lista ni la tabla tienen esa tarea.
+
+# PASO 2. HIPÓTESIS (antes de tocar el código): crear_tarea hace flush pero nunca commit, así
+# que la base reparte el número y al cerrarse la sesión deshace la fila.
+
+# PASO 3. MEDICIÓN. Medí si la base sí recibió algo: si la secuencia de ids avanzó aunque la fila
+# no quedó. Mando dos envíos más y comparo los números con el conteo de la tabla.
+# $ uvicorn diagnostico:app --reload
+# INFO:     Will watch for changes in these directories: ['.../10-diagnostico-api-que-se-contradice']
+# INFO:     Uvicorn running on http://127.0.0.1:8124 (Press CTRL+C to quit)
+# INFO:     Started reloader process [8524] using StatReload
+# INFO:     Started server process [5584]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > POST /tareas {"descripcion": "Prueba A", "alumno_id": 1}
+# < 201  {"id":5,"descripcion":"Prueba A","completada":false,"alumno_id":1,"tipo":"normal","fecha_limite":null}
+# > POST /tareas {"descripcion": "Prueba B", "alumno_id": 1}
+# < 201  {"id":6,"descripcion":"Prueba B","completada":false,"alumno_id":1,"tipo":"normal","fecha_limite":null}
+# ^C
+# INFO:     127.0.0.1:56132 - "POST /tareas HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:56134 - "POST /tareas HTTP/1.1" 201 Created
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [5584]
+#  tareas_en_la_tabla | id_mas_alto
+# --------------------+-------------
+#                   3 |           3
+# (1 row)
+# Resultado: los números avanzan (cada envío gastó uno de la secuencia: el INSERT sí llegó a la
+# base) pero la tabla sigue con 3 filas y el id más alto es 3: las transacciones se deshicieron.
+# Confirma la hipótesis.
+
+# PASO 4. CORRECCIÓN. En crear_tarea cambié el flush por commit (y un refresh para devolver la
+# fila tal como quedó). Sin commit, la sesión se cierra al terminar la petición y todo lo que no
+# se confirmó se deshace: la respuesta decía 201 de algo que nunca se guardó.
+#   < # diagnostico.py — el archivo de la compañera, tal como llegó (RECONSTRUIDO:
+#   < # no venía con el material; reproduce el síntoma que describe el enunciado).
+#   > # diagnostico.py ya corregido: crear_tarea confirma con commit (y refresca) antes de responder.
+#   <     sesion.flush()  # le da su número... y la petición termina sin commit
+#   >     sesion.commit()
+#   >     sesion.refresh(tarea)
+
+# PASO 5. LAS PRUEBAS DESPUÉS DE CORREGIR (envío, lista, tabla y lista después de reiniciar):
+# $ uvicorn diagnostico_corregido:app --reload
+# INFO:     Will watch for changes in these directories: ['.../10-diagnostico-api-que-se-contradice']
+# INFO:     Uvicorn running on http://127.0.0.1:8125 (Press CTRL+C to quit)
+# INFO:     Started reloader process [11984] using StatReload
+# INFO:     Started server process [8580]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > POST /tareas {"descripcion": "Mandar el corte a Contabilidad", "alumno_id": 1}
+# < 201  {"id":7,"descripcion":"Mandar el corte a Contabilidad","completada":false,"alumno_id":1,"tipo":"normal","fecha_limite":null}
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true,"alumno_id":1,"tipo":"normal","fecha_limite":null},{"id":2,"descripcion":"Depositar la nómina","completada":false,"alumno_id":1,"tipo":"urgente","fecha_limite":"jueves"},{"id":3,"descripcion":"Pagar a los proveedores","completada":false,"alumno_id":2,"tipo":"normal","fecha_limite":null},{"id":7,"descripcion":"Mandar el corte a Contabilidad","completada":false,"alumno_id":1,"tipo":"normal","fecha_limite":null}]
+# ^C
+# INFO:     127.0.0.1:59409 - "POST /tareas HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:57630 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [8580]
+# $ uvicorn diagnostico_corregido:app --reload
+# INFO:     Will watch for changes in these directories: ['.../10-diagnostico-api-que-se-contradice']
+# INFO:     Uvicorn running on http://127.0.0.1:8125 (Press CTRL+C to quit)
+# INFO:     Started reloader process [508] using StatReload
+# INFO:     Started server process [20220]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true,"alumno_id":1,"tipo":"normal","fecha_limite":null},{"id":2,"descripcion":"Depositar la nómina","completada":false,"alumno_id":1,"tipo":"urgente","fecha_limite":"jueves"},{"id":3,"descripcion":"Pagar a los proveedores","completada":false,"alumno_id":2,"tipo":"normal","fecha_limite":null},{"id":7,"descripcion":"Mandar el corte a Contabilidad","completada":false,"alumno_id":1,"tipo":"normal","fecha_limite":null}]
+# ^C
+# INFO:     127.0.0.1:57634 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [20220]
+#  id |          descripcion           | alumno_id
+# ----+--------------------------------+-----------
+#   7 | Mandar el corte a Contabilidad |         1
+# (1 row)
+
+# ===== diagnostico.py ya corregido =====
+# diagnostico.py ya corregido: crear_tarea confirma con commit (y refresca) antes de responder.
+
+from fastapi import Depends, FastAPI, HTTPException
+from sqlalchemy.orm import Session
+
+from basedatos import obtener_sesion
+from esquemas import TareaActualizar, TareaCrear, TareaLeer
+from modelos import Alumno, Tarea
+
+app = FastAPI(title="Sistema de Gestión de Inadaptados", version="6.2")
+
+
+@app.get("/")
+def raiz():
+    return {"mensaje": "Sistema de Gestión de Inadaptados, en línea"}
+
+
+def buscar(sesion: Session, tarea_id: int) -> Tarea:
+    tarea = sesion.get(Tarea, tarea_id)
+    if tarea is None:
+        raise HTTPException(status_code=404, detail=f"No existe una tarea con el número {tarea_id}")
+    return tarea
+
+
+@app.get("/tareas", response_model=list[TareaLeer])
+def listar_tareas(sesion: Session = Depends(obtener_sesion)):
+    return sesion.query(Tarea).order_by(Tarea.id).all()
+
+
+@app.get("/tareas/{tarea_id}", response_model=TareaLeer)
+def obtener_tarea(tarea_id: int, sesion: Session = Depends(obtener_sesion)):
+    return buscar(sesion, tarea_id)
+
+
+@app.post("/tareas", response_model=TareaLeer, status_code=201)
+def crear_tarea(datos: TareaCrear, sesion: Session = Depends(obtener_sesion)):
+    if sesion.get(Alumno, datos.alumno_id) is None:
+        raise HTTPException(status_code=400, detail=f"No existe un alumno con el número {datos.alumno_id}")
+    tarea = Tarea(**datos.model_dump())
+    sesion.add(tarea)
+    sesion.commit()
+    sesion.refresh(tarea)
+    return tarea
+
+
+@app.put("/tareas/{tarea_id}", response_model=TareaLeer)
+def actualizar_tarea(tarea_id: int, datos: TareaActualizar, sesion: Session = Depends(obtener_sesion)):
+    tarea = buscar(sesion, tarea_id)
+    tarea.descripcion = datos.descripcion
+    tarea.completada = datos.completada
+    sesion.commit()
+    return tarea
+
+
+@app.delete("/tareas/{tarea_id}", status_code=204)
+def borrar_tarea(tarea_id: int, sesion: Session = Depends(obtener_sesion)):
+    sesion.delete(buscar(sesion, tarea_id))
+    sesion.commit()
+

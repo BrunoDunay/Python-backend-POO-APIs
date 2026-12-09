@@ -1,0 +1,133 @@
+# Reto 2.3 · Ximena apaga el servidor a propósito
+
+# ===== esquemas.py =====
+from pydantic import BaseModel, ConfigDict
+
+
+class TareaCrear(BaseModel):
+    descripcion: str
+    alumno_id: int  # el número del dueño es obligatorio: en la tabla toda tarea tiene dueño
+    completada: bool = False
+
+
+class TareaActualizar(BaseModel):
+    descripcion: str
+    completada: bool
+
+
+class TareaLeer(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    descripcion: str
+    completada: bool
+    # Columnas que la tabla tiene y la lista en memoria no tenía:
+    alumno_id: int
+    tipo: str
+    fecha_limite: str | None = None  # solo las urgentes la traen
+
+
+# ===== api.py =====
+from fastapi import Depends, FastAPI, HTTPException
+from sqlalchemy.orm import Session
+
+from basedatos import obtener_sesion
+from esquemas import TareaActualizar, TareaCrear, TareaLeer
+from modelos import Alumno, Tarea
+
+app = FastAPI(title="Sistema de Gestión de Inadaptados", version="6.2")
+
+
+@app.get("/")
+def raiz():
+    return {"mensaje": "Sistema de Gestión de Inadaptados, en línea"}
+
+
+def buscar(sesion: Session, tarea_id: int) -> Tarea:
+    tarea = sesion.get(Tarea, tarea_id)
+    if tarea is None:
+        raise HTTPException(status_code=404, detail=f"No existe una tarea con el número {tarea_id}")
+    return tarea
+
+
+@app.get("/tareas", response_model=list[TareaLeer])
+def listar_tareas(sesion: Session = Depends(obtener_sesion)):
+    return sesion.query(Tarea).order_by(Tarea.id).all()
+
+
+@app.get("/tareas/{tarea_id}", response_model=TareaLeer)
+def obtener_tarea(tarea_id: int, sesion: Session = Depends(obtener_sesion)):
+    return buscar(sesion, tarea_id)
+
+
+@app.post("/tareas", response_model=TareaLeer, status_code=201)
+def crear_tarea(datos: TareaCrear, sesion: Session = Depends(obtener_sesion)):
+    if sesion.get(Alumno, datos.alumno_id) is None:
+        raise HTTPException(status_code=400, detail=f"No existe un alumno con el número {datos.alumno_id}")
+    tarea = Tarea(**datos.model_dump())
+    sesion.add(tarea)
+    sesion.commit()
+    sesion.refresh(tarea)
+    return tarea
+
+
+@app.put("/tareas/{tarea_id}", response_model=TareaLeer)
+def actualizar_tarea(tarea_id: int, datos: TareaActualizar, sesion: Session = Depends(obtener_sesion)):
+    tarea = buscar(sesion, tarea_id)
+    tarea.descripcion = datos.descripcion
+    tarea.completada = datos.completada
+    sesion.commit()
+    return tarea
+
+
+@app.delete("/tareas/{tarea_id}", status_code=204)
+def borrar_tarea(tarea_id: int, sesion: Session = Depends(obtener_sesion)):
+    sesion.delete(buscar(sesion, tarea_id))
+    sesion.commit()
+
+
+# ===== PRUEBA DE PERSISTENCIA =====
+# 1. La respuesta del POST, 2. el apagado (Ctrl+C) y el arranque de nuevo, 3. GET /tareas después:
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../09-de-la-lista-a-la-base-reto-2.3']
+# INFO:     Uvicorn running on http://127.0.0.1:8122 (Press CTRL+C to quit)
+# INFO:     Started reloader process [18056] using StatReload
+# INFO:     Started server process [17716]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > POST /tareas {"descripcion": "Archivar las facturas de marzo", "alumno_id": 2}
+# < 201  {"id":4,"descripcion":"Archivar las facturas de marzo","completada":false,"alumno_id":2,"tipo":"normal","fecha_limite":null}
+# ^C
+# INFO:     127.0.0.1:61274 - "POST /tareas HTTP/1.1" 201 Created
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [17716]
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../09-de-la-lista-a-la-base-reto-2.3']
+# INFO:     Uvicorn running on http://127.0.0.1:8122 (Press CTRL+C to quit)
+# INFO:     Started reloader process [2352] using StatReload
+# INFO:     Started server process [5280]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true,"alumno_id":1,"tipo":"normal","fecha_limite":null},{"id":2,"descripcion":"Depositar la nómina","completada":false,"alumno_id":1,"tipo":"urgente","fecha_limite":"jueves"},{"id":3,"descripcion":"Pagar a los proveedores","completada":false,"alumno_id":2,"tipo":"normal","fecha_limite":null},{"id":4,"descripcion":"Archivar las facturas de marzo","completada":false,"alumno_id":2,"tipo":"normal","fecha_limite":null}]
+# ^C
+# INFO:     127.0.0.1:54711 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [5280]
+
+# ===== LA MISMA FILA EN LA BASE (psql) =====
+#  id |          descripcion           | completada | alumno_id
+# ----+--------------------------------+------------+-----------
+#   4 | Archivar las facturas de marzo | f          |         2
+# (1 row)
+
+# ===== LA LISTA EN MEMORIA YA NO ESTÁ =====
+# grep -c "tareas = \[" api.py  (cuántas veces aparece la lista escrita a mano):
+# 0
+# Lo comprobé buscando la asignación de la lista en api.py: 0 apariciones. «tareas» solo queda
+# en las rutas (/tareas) y en los nombres de las funciones.
+

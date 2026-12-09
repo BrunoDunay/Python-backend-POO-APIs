@@ -1,0 +1,72 @@
+# El Portero de la Oficina — ejercicio guiado de la Sesión 1
+
+# ===== esquemas.py =====
+from pydantic import BaseModel, ConfigDict
+
+# Son tres moldes y no uno porque cada momento pide cosas distintas: al crear, el número
+# todavía no existe y completada puede omitirse; al actualizar se mandan los datos completos;
+# y lo que sale siempre lleva el número que puso el servidor. Con un solo molde, el cliente
+# tendría que inventar un id al crear, o la respuesta podría salir sin él.
+
+
+class TareaCrear(BaseModel):
+    descripcion: str
+    completada: bool = False
+
+
+class TareaActualizar(BaseModel):
+    descripcion: str
+    completada: bool
+
+
+class TareaLeer(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    descripcion: str
+    completada: bool
+
+
+# ===== api.py (solo las firmas que cambian) =====
+#   @app.get("/tareas", response_model=list[TareaLeer])
+#   @app.get("/tareas/{tarea_id}", response_model=TareaLeer)
+#   @app.post("/tareas", response_model=TareaLeer, status_code=201)
+#   def crear_tarea(datos: TareaCrear):
+#   @app.put("/tareas/{tarea_id}", response_model=TareaLeer)
+#   def actualizar_tarea(tarea_id: int, datos: TareaActualizar):
+
+
+# ===== PASO 4 · Envío correcto (solo la descripción), PASO 5 · Un número donde va el texto,
+# ===== y PASO 7 · Cuerpo vacío =====
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../07-sesion-1-el-portero-de-la-oficina']
+# INFO:     Uvicorn running on http://127.0.0.1:8117 (Press CTRL+C to quit)
+# INFO:     Started reloader process [20304] using StatReload
+# INFO:     Started server process [6024]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > POST /tareas {"descripcion": "Revisar las 14 tareas que capturó Emiliano"}
+# < 201  {"id":3,"descripcion":"Revisar las 14 tareas que capturó Emiliano","completada":false}
+# > POST /tareas {"descripcion": 47}
+# < 422  {"detail":[{"type":"string_type","loc":["body","descripcion"],"msg":"Input should be a valid string","input":47}]}
+# > POST /tareas {}
+# < 422  {"detail":[{"type":"missing","loc":["body","descripcion"],"msg":"Field required","input":{}}]}
+# ^C
+# INFO:     127.0.0.1:52242 - "POST /tareas HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:52243 - "POST /tareas HTTP/1.1" 422 Unprocessable Content
+# INFO:     127.0.0.1:52244 - "POST /tareas HTTP/1.1" 422 Unprocessable Content
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [6024]
+
+# ===== PASO 6 · Las cuatro claves del error, con mis palabras =====
+# type:  el tipo de falla: string_type = «aquí esperaba texto».
+# loc:   dónde está el dato que falló: en el cuerpo (body), en el campo descripcion.
+# msg:   la explicación para una persona: «Input should be a valid string».
+# input: lo que de verdad llegó: el 47.
+
+# PASO 7 · Con el cuerpo vacío también es 422 y la forma del error es la misma (detail con type,
+# loc, msg e input). Cambia el type (missing: falta el dato, no es que esté mal) y el input
+# (ahora es el cuerpo completo, {}); loc sigue apuntando a body → descripcion.
+

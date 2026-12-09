@@ -1,0 +1,141 @@
+# Sistema de Gestión de Inadaptados v6.2 — avance parcial (Semana 9)
+
+# ===== esquemas.py =====
+from pydantic import BaseModel, ConfigDict
+
+# Son tres moldes y no uno porque cada momento pide cosas distintas: al crear, el número
+# todavía no existe y completada puede omitirse; al actualizar se mandan los datos completos;
+# y lo que sale siempre lleva el número que puso el servidor. Con un solo molde, el cliente
+# tendría que inventar un id al crear, o la respuesta podría salir sin él.
+
+
+class TareaCrear(BaseModel):
+    descripcion: str
+    completada: bool = False
+
+
+class TareaActualizar(BaseModel):
+    descripcion: str
+    completada: bool
+
+
+class TareaLeer(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    descripcion: str
+    completada: bool
+
+
+# ===== api.py =====
+from fastapi import FastAPI, HTTPException
+
+from esquemas import TareaActualizar, TareaCrear, TareaLeer
+
+app = FastAPI(title="Sistema de Gestión de Inadaptados", version="6.2")
+
+# Todavía en memoria: esta lista muere cuando se apaga el servidor.
+tareas = [
+    {"id": 1, "descripcion": "Enviar el reporte semanal a Contabilidad", "completada": True},
+    {"id": 2, "descripcion": "Pagar a los proveedores", "completada": False},
+]
+
+
+@app.get("/")
+def raiz():
+    return {"mensaje": "Sistema de Gestión de Inadaptados, en línea"}
+
+
+def buscar(tarea_id: int) -> dict:
+    for tarea in tareas:
+        if tarea["id"] == tarea_id:
+            return tarea
+    raise HTTPException(status_code=404, detail=f"No existe una tarea con el número {tarea_id}")
+
+
+# GET /tareas — 200 con la lista completa (nunca 404: una lista vacía también es respuesta).
+@app.get("/tareas", response_model=list[TareaLeer])
+def listar_tareas():
+    return tareas
+
+
+# GET /tareas/{tarea_id} — 200 con la tarea; 404 si ese número no existe.
+@app.get("/tareas/{tarea_id}", response_model=TareaLeer)
+def obtener_tarea(tarea_id: int):
+    return buscar(tarea_id)
+
+
+# POST /tareas — 201: nació un recurso con número nuevo. Si la forma no es la del molde, 422.
+@app.post("/tareas", response_model=TareaLeer, status_code=201)
+def crear_tarea(datos: TareaCrear):
+    tarea = {"id": max((t["id"] for t in tareas), default=0) + 1, **datos.model_dump()}
+    tareas.append(tarea)
+    return tarea
+
+
+# PUT /tareas/{tarea_id} — 200 con la tarea actualizada; 404 si no existe; 422 si la forma no es.
+@app.put("/tareas/{tarea_id}", response_model=TareaLeer)
+def actualizar_tarea(tarea_id: int, datos: TareaActualizar):
+    tarea = buscar(tarea_id)
+    tarea.update(datos.model_dump())
+    return tarea
+
+
+# DELETE /tareas/{tarea_id} — 204 sin cuerpo; 404 si no existe.
+@app.delete("/tareas/{tarea_id}", status_code=204)
+def borrar_tarea(tarea_id: int):
+    tareas.remove(buscar(tarea_id))
+
+
+# ===== SALIDA DE: uvicorn api:app --reload (las seis líneas del arranque),
+# ===== EVIDENCIA DEL PORTERO (un 201 y un 422 completo),
+# ===== y LAS DOS COMPROBACIONES DEL CRUD (crear → aparece; borrar → ya no) =====
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../08-avance-parcial']
+# INFO:     Uvicorn running on http://127.0.0.1:8118 (Press CTRL+C to quit)
+# INFO:     Started reloader process [5116] using StatReload
+# INFO:     Started server process [15308]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > POST /tareas {"descripcion": "Conciliar la cuenta de bancos"}
+# < 201  {"id":3,"descripcion":"Conciliar la cuenta de bancos","completada":false}
+# > POST /tareas {"descripcion": ["no", "soy", "texto"], "completada": "tal vez"}
+# < 422  {"detail":[{"type":"string_type","loc":["body","descripcion"],"msg":"Input should be a valid string","input":["no","soy","texto"]},{"type":"bool_parsing","loc":["body","completada"],"msg":"Input should be a valid boolean, unable to interpret input","input":"tal vez"}]}
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true},{"id":2,"descripcion":"Pagar a los proveedores","completada":false},{"id":3,"descripcion":"Conciliar la cuenta de bancos","completada":false}]
+# > DELETE /tareas/3
+# < 204  (sin cuerpo)
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true},{"id":2,"descripcion":"Pagar a los proveedores","completada":false}]
+# ^C
+# INFO:     127.0.0.1:52247 - "POST /tareas HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:52248 - "POST /tareas HTTP/1.1" 422 Unprocessable Content
+# INFO:     127.0.0.1:52249 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     127.0.0.1:52250 - "DELETE /tareas/3 HTTP/1.1" 204 No Content
+# INFO:     127.0.0.1:52251 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [15308]
+
+# ===== LAS OPERACIONES QUE LISTA /docs =====
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../08-avance-parcial']
+# INFO:     Uvicorn running on http://127.0.0.1:8119 (Press CTRL+C to quit)
+# INFO:     Started reloader process [20072] using StatReload
+# INFO:     Started server process [11984]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# GET     /                        Raiz
+# GET     /tareas                  Listar Tareas
+# POST    /tareas                  Crear Tarea
+# GET     /tareas/{tarea_id}       Obtener Tarea
+# PUT     /tareas/{tarea_id}       Actualizar Tarea
+# DELETE  /tareas/{tarea_id}       Borrar Tarea
+# ^C
+# INFO:     127.0.0.1:52254 - "GET /openapi.json HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [11984]
+

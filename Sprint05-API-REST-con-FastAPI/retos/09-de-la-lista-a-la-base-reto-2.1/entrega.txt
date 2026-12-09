@@ -1,0 +1,127 @@
+# Reto 2.1 · Fernanda cierra el contrato antes de tocar la base
+
+# ===== esquemas.py (el de la semana pasada, tal como lo tengo) =====
+from pydantic import BaseModel, ConfigDict
+
+# Son tres moldes y no uno porque cada momento pide cosas distintas: al crear, el número
+# todavía no existe y completada puede omitirse; al actualizar se mandan los datos completos;
+# y lo que sale siempre lleva el número que puso el servidor. Con un solo molde, el cliente
+# tendría que inventar un id al crear, o la respuesta podría salir sin él.
+
+
+class TareaCrear(BaseModel):
+    descripcion: str
+    completada: bool = False
+
+
+class TareaActualizar(BaseModel):
+    descripcion: str
+    completada: bool
+
+
+class TareaLeer(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    descripcion: str
+    completada: bool
+
+
+# ===== api.py =====
+from fastapi import FastAPI, HTTPException
+
+from esquemas import TareaActualizar, TareaCrear, TareaLeer
+
+app = FastAPI(title="Sistema de Gestión de Inadaptados", version="6.2")
+
+# Todavía en memoria: esta lista muere cuando se apaga el servidor.
+tareas = [
+    {"id": 1, "descripcion": "Enviar el reporte semanal a Contabilidad", "completada": True},
+    {"id": 2, "descripcion": "Pagar a los proveedores", "completada": False},
+]
+
+
+@app.get("/")
+def raiz():
+    return {"mensaje": "Sistema de Gestión de Inadaptados, en línea"}
+
+
+def buscar(tarea_id: int) -> dict:
+    for tarea in tareas:
+        if tarea["id"] == tarea_id:
+            return tarea
+    raise HTTPException(status_code=404, detail=f"No existe una tarea con el número {tarea_id}")
+
+
+# GET /tareas — 200 con la lista completa (nunca 404: una lista vacía también es respuesta).
+@app.get("/tareas", response_model=list[TareaLeer])
+def listar_tareas():
+    return tareas
+
+
+# GET /tareas/{tarea_id} — 200 con la tarea; 404 si ese número no existe.
+@app.get("/tareas/{tarea_id}", response_model=TareaLeer)
+def obtener_tarea(tarea_id: int):
+    return buscar(tarea_id)
+
+
+# POST /tareas — 201: nació un recurso con número nuevo. Si la forma no es la del molde, 422.
+@app.post("/tareas", response_model=TareaLeer, status_code=201)
+def crear_tarea(datos: TareaCrear):
+    tarea = {"id": max((t["id"] for t in tareas), default=0) + 1, **datos.model_dump()}
+    tareas.append(tarea)
+    return tarea
+
+
+# PUT /tareas/{tarea_id} — 200 con la tarea actualizada; 404 si no existe; 422 si la forma no es.
+@app.put("/tareas/{tarea_id}", response_model=TareaLeer)
+def actualizar_tarea(tarea_id: int, datos: TareaActualizar):
+    tarea = buscar(tarea_id)
+    tarea.update(datos.model_dump())
+    return tarea
+
+
+# DELETE /tareas/{tarea_id} — 204 sin cuerpo; 404 si no existe.
+@app.delete("/tareas/{tarea_id}", status_code=204)
+def borrar_tarea(tarea_id: int):
+    tareas.remove(buscar(tarea_id))
+
+
+# ===== LO QUE PASÓ AL APAGAR Y VOLVER A PRENDER EL SERVIDOR =====
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../09-de-la-lista-a-la-base-reto-2.1']
+# INFO:     Uvicorn running on http://127.0.0.1:8120 (Press CTRL+C to quit)
+# INFO:     Started reloader process [9964] using StatReload
+# INFO:     Started server process [18544]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > POST /tareas {"descripcion": "Pagar la luz de la oficina"}
+# < 201  {"id":3,"descripcion":"Pagar la luz de la oficina","completada":false}
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true},{"id":2,"descripcion":"Pagar a los proveedores","completada":false},{"id":3,"descripcion":"Pagar la luz de la oficina","completada":false}]
+# ^C
+# INFO:     127.0.0.1:52257 - "POST /tareas HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:52258 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [18544]
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../09-de-la-lista-a-la-base-reto-2.1']
+# INFO:     Uvicorn running on http://127.0.0.1:8120 (Press CTRL+C to quit)
+# INFO:     Started reloader process [17512] using StatReload
+# INFO:     Started server process [8140]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true},{"id":2,"descripcion":"Pagar a los proveedores","completada":false}]
+# ^C
+# INFO:     127.0.0.1:57328 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [8140]
+# Lo que observé: la tarea 3 existió mientras el proceso vivió; al apagarlo (Ctrl+C) y volver a
+# prenderlo, la lista regresó a las dos tareas escritas a mano. La lista vive en la memoria del
+# proceso: muere con él. Por eso el siguiente paso es la base de datos.
+

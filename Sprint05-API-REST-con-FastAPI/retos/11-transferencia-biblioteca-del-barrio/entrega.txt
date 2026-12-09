@@ -1,0 +1,330 @@
+# TRANSFERENCIA — LA BIBLIOTECA DEL BARRIO (presta libros en una libreta)
+
+# ===== basedatos.py =====
+import os
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+# Base propia: biblioteca_barrio. La contraseña sale de PGPASSWORD.
+CONTRASENA = os.environ.get("PGPASSWORD", "TU_CONTRASEÑA")
+URL_BASE_DE_DATOS = f"postgresql+psycopg://postgres:{CONTRASENA}@localhost:5432/biblioteca_barrio"
+
+motor = create_engine(URL_BASE_DE_DATOS)
+Sesion = sessionmaker(bind=motor)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def obtener_sesion():
+    sesion = Sesion()
+    try:
+        yield sesion
+    finally:
+        sesion.close()
+
+
+# ===== modelos.py =====
+from datetime import date
+
+from sqlalchemy import ForeignKey, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from basedatos import Base
+
+
+class Libro(Base):
+    __tablename__ = "libros"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    titulo: Mapped[str] = mapped_column(String(200))
+    autor: Mapped[str] = mapped_column(String(100))
+
+    prestamos: Mapped[list["Prestamo"]] = relationship(back_populates="libro", order_by="Prestamo.id")
+
+
+class Persona(Base):
+    __tablename__ = "personas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(100))
+
+    prestamos: Mapped[list["Prestamo"]] = relationship(back_populates="persona", order_by="Prestamo.id")
+
+
+class Prestamo(Base):
+    """El préstamo es un registro propio, no un estado del libro: así queda la historia completa."""
+
+    __tablename__ = "prestamos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    libro_id: Mapped[int] = mapped_column(ForeignKey("libros.id"))
+    persona_id: Mapped[int] = mapped_column(ForeignKey("personas.id"))
+    fecha_salida: Mapped[date] = mapped_column(default=date.today)
+    fecha_devolucion: Mapped[date | None]  # vacía = el libro sigue prestado
+
+    libro: Mapped["Libro"] = relationship(back_populates="prestamos")
+    persona: Mapped["Persona"] = relationship(back_populates="prestamos")
+
+
+# ===== esquemas.py =====
+from datetime import date
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class LibroCrear(BaseModel):
+    titulo: str = Field(min_length=1, max_length=200)
+    autor: str = Field(min_length=1, max_length=100)
+
+
+class LibroLeer(LibroCrear):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+
+
+class PersonaCrear(BaseModel):
+    nombre: str = Field(min_length=1, max_length=100)
+
+
+class PersonaLeer(PersonaCrear):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+
+
+class PrestamoCrear(BaseModel):
+    libro_id: int
+    persona_id: int
+
+
+class PrestamoLeer(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    libro_id: int
+    persona_id: int
+    fecha_salida: date
+    fecha_devolucion: date | None
+
+
+# ===== api.py =====
+# api.py — La biblioteca del barrio presta libros (ya no en una libreta).
+# Se levanta con:  uvicorn api:app --reload
+from datetime import date
+
+from fastapi import Depends, FastAPI, HTTPException
+from sqlalchemy.orm import Session
+
+from basedatos import obtener_sesion
+from esquemas import LibroCrear, LibroLeer, PersonaCrear, PersonaLeer, PrestamoCrear, PrestamoLeer
+from modelos import Libro, Persona, Prestamo
+
+app = FastAPI(title="Biblioteca del barrio", version="1.0")
+
+
+def buscar(sesion: Session, modelo, registro_id: int, que: str):
+    registro = sesion.get(modelo, registro_id)
+    if registro is None:
+        raise HTTPException(status_code=404, detail=f"No existe {que} con el número {registro_id}")
+    return registro
+
+
+# ---- Dar de alta libros y personas
+
+@app.post("/libros", response_model=LibroLeer, status_code=201)
+def crear_libro(datos: LibroCrear, sesion: Session = Depends(obtener_sesion)):
+    libro = Libro(**datos.model_dump())
+    sesion.add(libro)
+    sesion.commit()
+    return libro
+
+
+@app.get("/libros", response_model=list[LibroLeer])
+def listar_libros(sesion: Session = Depends(obtener_sesion)):
+    return sesion.query(Libro).order_by(Libro.id).all()
+
+
+@app.post("/personas", response_model=PersonaLeer, status_code=201)
+def crear_persona(datos: PersonaCrear, sesion: Session = Depends(obtener_sesion)):
+    persona = Persona(**datos.model_dump())
+    sesion.add(persona)
+    sesion.commit()
+    return persona
+
+
+# ---- Préstamos: un recurso con dirección propia
+
+# 201: nace un préstamo. 404 si el libro o la persona no existen; 409 si el libro ya está prestado.
+@app.post("/prestamos", response_model=PrestamoLeer, status_code=201)
+def prestar(datos: PrestamoCrear, sesion: Session = Depends(obtener_sesion)):
+    libro = buscar(sesion, Libro, datos.libro_id, "un libro")
+    buscar(sesion, Persona, datos.persona_id, "una persona")
+    if any(p.fecha_devolucion is None for p in libro.prestamos):
+        raise HTTPException(status_code=409, detail=f"«{libro.titulo}» ya está prestado: primero tiene que devolverse")
+    prestamo = Prestamo(**datos.model_dump())
+    sesion.add(prestamo)
+    sesion.commit()
+    return prestamo
+
+
+# 200: el préstamo se cierra con su fecha de devolución (no se borra: es historia). 409 si ya se devolvió.
+@app.put("/prestamos/{prestamo_id}/devolucion", response_model=PrestamoLeer)
+def devolver(prestamo_id: int, sesion: Session = Depends(obtener_sesion)):
+    prestamo = buscar(sesion, Prestamo, prestamo_id, "un préstamo")
+    if prestamo.fecha_devolucion is not None:
+        raise HTTPException(status_code=409, detail=f"El préstamo {prestamo_id} ya se devolvió el {prestamo.fecha_devolucion}")
+    prestamo.fecha_devolucion = date.today()
+    sesion.commit()
+    return prestamo
+
+
+# 200: los libros prestados ahora mismo (activos=true) o todos los préstamos.
+@app.get("/prestamos", response_model=list[PrestamoLeer])
+def listar_prestamos(activos: bool = False, sesion: Session = Depends(obtener_sesion)):
+    consulta = sesion.query(Prestamo).order_by(Prestamo.id)
+    if activos:
+        consulta = consulta.filter(Prestamo.fecha_devolucion.is_(None))
+    return consulta.all()
+
+
+# 200: todo lo que se ha llevado una persona a lo largo del tiempo.
+@app.get("/personas/{persona_id}/prestamos", response_model=list[PrestamoLeer])
+def historial(persona_id: int, sesion: Session = Depends(obtener_sesion)):
+    return buscar(sesion, Persona, persona_id, "una persona").prestamos
+
+
+# ===== alembic/versions/<identificador>_crea_libros_personas_y_prestamos.py =====
+"""crea libros, personas y prestamos
+
+Revision ID: 886e039d41dd
+Revises: 
+Create Date: 2026-12-08 21:55:37.590408
+
+"""
+from typing import Sequence, Union
+
+from alembic import op
+import sqlalchemy as sa
+
+
+# revision identifiers, used by Alembic.
+revision: str = '886e039d41dd'
+down_revision: Union[str, Sequence[str], None] = None
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
+
+def upgrade() -> None:
+    """Upgrade schema."""
+    # ### commands auto generated by Alembic - please adjust! ###
+    op.create_table('libros',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('titulo', sa.String(length=200), nullable=False),
+    sa.Column('autor', sa.String(length=100), nullable=False),
+    sa.PrimaryKeyConstraint('id')
+    )
+    op.create_table('personas',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('nombre', sa.String(length=100), nullable=False),
+    sa.PrimaryKeyConstraint('id')
+    )
+    op.create_table('prestamos',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('libro_id', sa.Integer(), nullable=False),
+    sa.Column('persona_id', sa.Integer(), nullable=False),
+    sa.Column('fecha_salida', sa.Date(), nullable=False),
+    sa.Column('fecha_devolucion', sa.Date(), nullable=True),
+    sa.ForeignKeyConstraint(['libro_id'], ['libros.id'], ),
+    sa.ForeignKeyConstraint(['persona_id'], ['personas.id'], ),
+    sa.PrimaryKeyConstraint('id')
+    )
+    # ### end Alembic commands ###
+
+
+def downgrade() -> None:
+    """Downgrade schema."""
+    # ### commands auto generated by Alembic - please adjust! ###
+    op.drop_table('prestamos')
+    op.drop_table('personas')
+    op.drop_table('libros')
+    # ### end Alembic commands ###
+
+# ===== Evidencia =====
+# Un préstamo registrado desde la API (y el intento de prestar el mismo libro otra vez):
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../11-transferencia-biblioteca-del-barrio']
+# INFO:     Uvicorn running on http://127.0.0.1:8126 (Press CTRL+C to quit)
+# INFO:     Started reloader process [15772] using StatReload
+# INFO:     Started server process [20456]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > POST /libros {"titulo": "El principito", "autor": "Antoine de Saint-Exupéry"}
+# < 201  {"titulo":"El principito","autor":"Antoine de Saint-Exupéry","id":1}
+# > POST /libros {"titulo": "Aura", "autor": "Carlos Fuentes"}
+# < 201  {"titulo":"Aura","autor":"Carlos Fuentes","id":2}
+# > POST /personas {"nombre": "Doña Lupe"}
+# < 201  {"nombre":"Doña Lupe","id":1}
+# > POST /prestamos {"libro_id": 1, "persona_id": 1}
+# < 201  {"id":1,"libro_id":1,"persona_id":1,"fecha_salida":"2026-12-08","fecha_devolucion":null}
+# > POST /prestamos {"libro_id": 1, "persona_id": 1}
+# < 409  {"detail":"«El principito» ya está prestado: primero tiene que devolverse"}
+# > GET /prestamos?activos=true
+# < 200  [{"id":1,"libro_id":1,"persona_id":1,"fecha_salida":"2026-12-08","fecha_devolucion":null}]
+# ^C
+# INFO:     127.0.0.1:64757 - "POST /libros HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:64759 - "POST /libros HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:64760 - "POST /personas HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:64761 - "POST /prestamos HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:64762 - "POST /prestamos HTTP/1.1" 409 Conflict
+# INFO:     127.0.0.1:64763 - "GET /prestamos?activos=true HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [20456]
+# Esa misma fila en la base (psql):
+#  id | libro_id | persona_id | fecha_salida | fecha_devolucion
+# ----+----------+------------+--------------+------------------
+#   1 |        1 |          1 | 2026-12-08   |
+# (1 row)
+# La lista después de apagar con Ctrl+C y volver a prender (y la devolución):
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../11-transferencia-biblioteca-del-barrio']
+# INFO:     Uvicorn running on http://127.0.0.1:8127 (Press CTRL+C to quit)
+# INFO:     Started reloader process [18204] using StatReload
+# INFO:     Started server process [20348]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > GET /prestamos
+# < 200  [{"id":1,"libro_id":1,"persona_id":1,"fecha_salida":"2026-12-08","fecha_devolucion":null}]
+# > PUT /prestamos/1/devolucion
+# < 200  {"id":1,"libro_id":1,"persona_id":1,"fecha_salida":"2026-12-08","fecha_devolucion":"2026-12-08"}
+# > POST /prestamos {"libro_id": 2, "persona_id": 1}
+# < 201  {"id":2,"libro_id":2,"persona_id":1,"fecha_salida":"2026-12-08","fecha_devolucion":null}
+# > GET /personas/1/prestamos
+# < 200  [{"id":1,"libro_id":1,"persona_id":1,"fecha_salida":"2026-12-08","fecha_devolucion":"2026-12-08"},{"id":2,"libro_id":2,"persona_id":1,"fecha_salida":"2026-12-08","fecha_devolucion":null}]
+# ^C
+# INFO:     127.0.0.1:57987 - "GET /prestamos HTTP/1.1" 200 OK
+# INFO:     127.0.0.1:57989 - "PUT /prestamos/1/devolucion HTTP/1.1" 200 OK
+# INFO:     127.0.0.1:57990 - "POST /prestamos HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:57991 - "GET /personas/1/prestamos HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [20348]
+
+# == Defiende tu diseño ==
+# 1. El préstamo es un recurso con dirección propia (/prestamos), no un estado del libro. Lo
+#    obligó «qué se ha llevado una persona a lo largo del tiempo»: si fuera solo un campo
+#    «prestado_a» en el libro, cada préstamo nuevo borraría el anterior y la historia se perdería.
+#    Como registro propio, la devolución lo cierra (fecha_devolucion) pero no lo borra.
+# 2. Contesta 409 Conflict: «ya está prestado: primero tiene que devolverse». Descarté 400 (el
+#    cuerpo está bien formado y los números existen), 404 (el libro sí existe) y 422 (la forma
+#    es válida): el problema es el estado actual del recurso, y eso es exactamente un 409.
+# 3. Aguantan sin cambios personas, prestamos y las direcciones /prestamos y
+#    /personas/{id}/prestamos. Tendría que rehacer libros: el catálogo compartido es el título,
+#    pero cada sucursal tiene sus propios ejemplares. Separaría libros (catálogo) de una tabla
+#    ejemplares (libro_id, sucursal_id) más sucursales, y el préstamo apuntaría al ejemplar; la
+#    regla del 409 pasaría a ser por ejemplar, y habría /sucursales/{id}/ejemplares.
+

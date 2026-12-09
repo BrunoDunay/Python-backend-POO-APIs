@@ -1,0 +1,106 @@
+# api.py — Reto 1.3 · Regina quiere una sola dirección que sirva para las cuatro cosas
+#
+# Se levanta con:  uvicorn api:app --reload
+# Todo corre sobre una lista escrita a mano; se prueba desde /docs.
+
+from fastapi import FastAPI, HTTPException
+
+app = FastAPI(title="Sistema de Gestión de Inadaptados", version="6.1")
+
+tareas = [
+    {"id": 1, "descripcion": "Enviar el reporte semanal a Contabilidad", "completada": True},
+    {"id": 2, "descripcion": "Pagar a los proveedores", "completada": False},
+]
+
+
+@app.get("/")
+def raiz():
+    return {"mensaje": "Sistema de Gestión de Inadaptados, en línea"}
+
+
+# GET /tareas — 200 OK: es una lectura que salió bien y devuelve la lista en el cuerpo.
+@app.get("/tareas")
+def listar_tareas():
+    return tareas
+
+
+# POST /tareas — 201 Created: no solo salió bien, además nació un recurso nuevo con su número.
+@app.post("/tareas", status_code=201)
+def crear_tarea(datos: dict):
+    tarea = {"id": max((t["id"] for t in tareas), default=0) + 1, **datos}
+    tareas.append(tarea)
+    return tarea
+
+
+# PUT /tareas/{tarea_id} — 200 OK con la tarea ya cambiada; 404 si ese número no existe.
+@app.put("/tareas/{tarea_id}")
+def actualizar_tarea(tarea_id: int, datos: dict):
+    for tarea in tareas:
+        if tarea["id"] == tarea_id:
+            tarea.update(datos)
+            tarea["id"] = tarea_id
+            return tarea
+    raise HTTPException(status_code=404, detail=f"No existe una tarea con el número {tarea_id}")
+
+
+# DELETE /tareas/{tarea_id} — 204 No Content: se borró y no hay nada que devolver; 404 si no existe.
+@app.delete("/tareas/{tarea_id}", status_code=204)
+def borrar_tarea(tarea_id: int):
+    for tarea in tareas:
+        if tarea["id"] == tarea_id:
+            tareas.remove(tarea)
+            return None
+    raise HTTPException(status_code=404, detail=f"No existe una tarea con el número {tarea_id}")
+
+
+# LAS CINCO FILAS DE /docs (verbo, dirección y nombre):
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../01-api-rest-y-verbos-reto-1.3']
+# INFO:     Uvicorn running on http://127.0.0.1:8112 (Press CTRL+C to quit)
+# INFO:     Started reloader process [10064] using StatReload
+# INFO:     Started server process [2232]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# GET     /                        Raiz
+# GET     /tareas                  Listar Tareas
+# POST    /tareas                  Crear Tarea
+# PUT     /tareas/{tarea_id}       Actualizar Tarea
+# DELETE  /tareas/{tarea_id}       Borrar Tarea
+# ^C
+# INFO:     127.0.0.1:51499 - "GET /openapi.json HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [2232]
+# Y probándolas:
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../01-api-rest-y-verbos-reto-1.3']
+# INFO:     Uvicorn running on http://127.0.0.1:8113 (Press CTRL+C to quit)
+# INFO:     Started reloader process [11468] using StatReload
+# INFO:     Started server process [20448]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true},{"id":2,"descripcion":"Pagar a los proveedores","completada":false}]
+# > POST /tareas {"descripcion": "Revisar el inventario", "completada": false}
+# < 201  {"id":3,"descripcion":"Revisar el inventario","completada":false}
+# > PUT /tareas/3 {"descripcion": "Revisar el inventario de papelería", "completada": true}
+# < 200  {"id":3,"descripcion":"Revisar el inventario de papelería","completada":true}
+# > DELETE /tareas/3
+# < 204  (sin cuerpo)
+# > DELETE /tareas/3
+# < 404  {"detail":"No existe una tarea con el número 3"}
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true},{"id":2,"descripcion":"Pagar a los proveedores","completada":false}]
+# ^C
+# INFO:     127.0.0.1:51502 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     127.0.0.1:51503 - "POST /tareas HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:51504 - "PUT /tareas/3 HTTP/1.1" 200 OK
+# INFO:     127.0.0.1:51505 - "DELETE /tareas/3 HTTP/1.1" 204 No Content
+# INFO:     127.0.0.1:51506 - "DELETE /tareas/3 HTTP/1.1" 404 Not Found
+# INFO:     127.0.0.1:51507 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [20448]
+

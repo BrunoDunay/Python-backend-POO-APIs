@@ -1,0 +1,79 @@
+# Reto 2.2 · Emiliano conecta un solo endpoint, y comprueba contra la tabla
+
+# ===== basedatos.py =====
+import os
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+# La cadena de conexión vive aquí y en ningún otro archivo. La contraseña sale de PGPASSWORD.
+CONTRASENA = os.environ.get("PGPASSWORD", "TU_CONTRASEÑA")
+URL_BASE_DE_DATOS = f"postgresql+psycopg://postgres:{CONTRASENA}@localhost:5432/inadaptados_sprint5"
+
+motor = create_engine(URL_BASE_DE_DATOS)
+Sesion = sessionmaker(bind=motor)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def obtener_sesion():
+    """Abre una sesión para una petición, la entrega con yield y siempre la cierra."""
+    sesion = Sesion()
+    try:
+        yield sesion
+    finally:
+        sesion.close()
+
+
+# ===== esquemas.py (solo el molde de salida) =====
+#   class TareaLeer(BaseModel):
+#       model_config = ConfigDict(from_attributes=True)
+#
+#       id: int
+#       descripcion: str
+#       completada: bool
+#       # Columnas que la tabla tiene y la lista en memoria no tenía:
+#       alumno_id: int
+#       tipo: str
+#       fecha_limite: str | None = None  # solo las urgentes la traen
+
+# ===== api.py (solo lo que cambia) =====
+#   from fastapi import Depends, FastAPI, HTTPException
+#   from sqlalchemy.orm import Session
+#
+#   from basedatos import obtener_sesion
+#   from modelos import Tarea
+#   # GET /tareas — 200 con la lista completa. Este es el único endpoint que ya lee de la base;
+#   # los otros cuatro siguen con la lista en memoria.
+#   @app.get("/tareas", response_model=list[TareaLeer])
+#   def listar_tareas(sesion: Session = Depends(obtener_sesion)):
+#       return sesion.query(Tarea).order_by(Tarea.id).all()
+#
+
+# ===== COMPARACIÓN CONTRA LA TABLA =====
+# Respuesta de GET /tareas:
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../09-de-la-lista-a-la-base-reto-2.2']
+# INFO:     Uvicorn running on http://127.0.0.1:8121 (Press CTRL+C to quit)
+# INFO:     Started reloader process [14920] using StatReload
+# INFO:     Started server process [16564]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true,"alumno_id":1,"tipo":"normal","fecha_limite":null},{"id":2,"descripcion":"Depositar la nómina","completada":false,"alumno_id":1,"tipo":"urgente","fecha_limite":"jueves"},{"id":3,"descripcion":"Pagar a los proveedores","completada":false,"alumno_id":2,"tipo":"normal","fecha_limite":null}]
+# ^C
+# INFO:     127.0.0.1:57332 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [16564]
+# Resultado del SELECT (psql):
+#  id |               descripcion                | completada | alumno_id |  tipo   | fecha_limite
+# ----+------------------------------------------+------------+-----------+---------+--------------
+#   1 | Enviar el reporte semanal a Contabilidad | t          |         1 | normal  |
+#   2 | Depositar la nómina                      | f          |         1 | urgente | jueves
+#   3 | Pagar a los proveedores                  | f          |         2 | normal  |
+# (3 rows)
+

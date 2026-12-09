@@ -1,0 +1,41 @@
+# Reto 1.4 · A Bruno le mandaron un número donde iba un texto
+
+# ===== esquemas.py =====
+from pydantic import BaseModel
+
+
+class TareaCrear(BaseModel):
+    descripcion: str
+    completada: bool = False
+
+
+# ===== api.py (solo lo que cambia) =====
+#   from esquemas import TareaCrear
+#
+#   @app.post("/tareas", status_code=201)
+#   def crear_tarea(datos: TareaCrear):
+#       tarea = {"id": len(tareas) + 1, **datos.model_dump()}
+#       tareas.append(tarea)
+#       return tarea
+
+
+# ===== RESPUESTA DEL ENVÍO CORRECTO (solo la descripción) y DEL RECHAZADO (descripción como número) =====
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../03-pydantic-reto-1.4']
+# INFO:     Uvicorn running on http://127.0.0.1:8114 (Press CTRL+C to quit)
+# INFO:     Started reloader process [14116] using StatReload
+# INFO:     Started server process [13056]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > POST /tareas {"descripcion": "Cuadrar la caja chica"}
+# < 201  {"id":3,"descripcion":"Cuadrar la caja chica","completada":false}
+# > POST /tareas {"descripcion": 47}
+# < 422  {"detail":[{"type":"string_type","loc":["body","descripcion"],"msg":"Input should be a valid string","input":47}]}
+# ^C
+# INFO:     127.0.0.1:65275 - "POST /tareas HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:65276 - "POST /tareas HTTP/1.1" 422 Unprocessable Content
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [13056]
+

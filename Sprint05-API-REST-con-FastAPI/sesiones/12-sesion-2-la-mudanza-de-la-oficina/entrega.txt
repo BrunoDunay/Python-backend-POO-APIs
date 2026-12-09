@@ -1,0 +1,90 @@
+# La Mudanza de la Oficina — ejercicio guiado de la Sesión 2
+# (El servicio es el del Reto 2.3: las cinco operaciones contra la base.)
+
+# ===== PASO 1 · Crear una tarea =====
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../12-sesion-2-la-mudanza-de-la-oficina']
+# INFO:     Uvicorn running on http://127.0.0.1:8128 (Press CTRL+C to quit)
+# INFO:     Started reloader process [15536] using StatReload
+# INFO:     Started server process [8124]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > POST /tareas {"descripcion": "Empacar los archiveros de la mudanza", "alumno_id": 1}
+# < 201  {"id":4,"descripcion":"Empacar los archiveros de la mudanza","completada":false,"alumno_id":1,"tipo":"normal","fecha_limite":null}
+# ^C
+# INFO:     127.0.0.1:57996 - "POST /tareas HTTP/1.1" 201 Created
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [8124]
+
+# ===== PASO 2 · La fila en el cliente de la base (psql) =====
+#  id |             descripcion              | completada
+# ----+--------------------------------------+------------
+#   4 | Empacar los archiveros de la mudanza | f
+# (1 row)
+
+# ===== PASO 3 · Actualizar y volver a mirar la fila =====
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../12-sesion-2-la-mudanza-de-la-oficina']
+# INFO:     Uvicorn running on http://127.0.0.1:8129 (Press CTRL+C to quit)
+# INFO:     Started reloader process [18264] using StatReload
+# INFO:     Started server process [11192]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > PUT /tareas/4 {"descripcion": "Empacar los archiveros de la mudanza", "completada": true}
+# < 200  {"id":4,"descripcion":"Empacar los archiveros de la mudanza","completada":true,"alumno_id":1,"tipo":"normal","fecha_limite":null}
+# ^C
+# INFO:     127.0.0.1:61221 - "PUT /tareas/4 HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [11192]
+#  id |             descripcion              | completada
+# ----+--------------------------------------+------------
+#   4 | Empacar los archiveros de la mudanza | t
+# (1 row)
+# La diferencia: completada pasó de f a t, en la base y no en la memoria del proceso.
+
+# ===== PASO 4 · Apagar con Ctrl+C, PASO 5 · volver a levantar y pedir la lista, PASO 6 · un número que no existe =====
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../12-sesion-2-la-mudanza-de-la-oficina']
+# INFO:     Uvicorn running on http://127.0.0.1:8130 (Press CTRL+C to quit)
+# INFO:     Started reloader process [19860] using StatReload
+# INFO:     Started server process [15072]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# ^C
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [15072]
+# $ uvicorn api:app --reload
+# INFO:     Will watch for changes in these directories: ['.../12-sesion-2-la-mudanza-de-la-oficina']
+# INFO:     Uvicorn running on http://127.0.0.1:8130 (Press CTRL+C to quit)
+# INFO:     Started reloader process [19668] using StatReload
+# INFO:     Started server process [19708]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > GET /tareas
+# < 200  [{"id":1,"descripcion":"Enviar el reporte semanal a Contabilidad","completada":true,"alumno_id":1,"tipo":"normal","fecha_limite":null},{"id":2,"descripcion":"Depositar la nómina","completada":false,"alumno_id":1,"tipo":"urgente","fecha_limite":"jueves"},{"id":3,"descripcion":"Pagar a los proveedores","completada":false,"alumno_id":2,"tipo":"normal","fecha_limite":null},{"id":4,"descripcion":"Empacar los archiveros de la mudanza","completada":true,"alumno_id":1,"tipo":"normal","fecha_limite":null}]
+# > GET /tareas/999
+# < 404  {"detail":"No existe una tarea con el número 999"}
+# INFO:     127.0.0.1:61230 - "GET /tareas HTTP/1.1" 200 OK
+# INFO:     127.0.0.1:60406 - "GET /tareas/999 HTTP/1.1" 404 Not Found
+# ^C
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [19708]
+# Paso 4: al apagarlo, uvicorn avisa «Shutting down», espera el cierre de la aplicación y termina
+# el proceso; la terminal vuelve a ser mía.
+# Paso 5: contesta un proceso nuevo (otro número de «Started server process»). La tarea 4 sigue
+# ahí porque vive en PostgreSQL, que no se apagó: el proceso nuevo la lee de la tabla.
+# Paso 6: el cliente recibe 404 con su mensaje; en la terminal del servicio aparece la línea
+# "GET /tareas/999 HTTP/1.1" 404 Not Found, sin traceback.
+
+# ===== PASO 7 · Qué debería contestar mi servicio, en dos frases =====
+# Ante un número que no existe debe contestar 404 con un mensaje que diga cuál número buscó, que
+# es lo que hace: el error es del cliente, no del servidor. Nunca un 500 ni un 200 con null.
+

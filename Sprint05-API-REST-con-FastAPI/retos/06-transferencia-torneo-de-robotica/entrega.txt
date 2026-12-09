@@ -1,0 +1,116 @@
+# inscripciones.py — TRANSFERENCIA: el torneo de robótica
+# Se levanta con:  uvicorn inscripciones:app --reload
+#
+# CUÁNTOS MOLDES: dos. Uno para lo que entra (EquipoInscripcion) y otro para lo que sale en el
+# listado público (EquipoPublico). No alcanza con uno por dos campos que van en sentidos
+# contrarios: «pagado» sale pero no entra (lo decide la tesorería) y «correo_contacto» entra
+# pero no sale (es privado).
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+app = FastAPI(title="Torneo de robótica · inscripciones", version="1.0")
+
+CATEGORIAS_ABIERTAS = ["sumo", "seguidor de línea", "rescate"]
+
+
+class EquipoInscripcion(BaseModel):
+    """Lo que manda quien inscribe. No trae pagado: si lo manda, se ignora."""
+
+    nombre: str = Field(min_length=2, max_length=60)
+    escuela: str = Field(min_length=2, max_length=100)
+    correo_contacto: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    integrantes: int = Field(ge=2, le=6)
+    categoria: str
+
+
+class EquipoPublico(BaseModel):
+    """Lo que ve cualquiera en el listado. No trae correo_contacto."""
+
+    id: int
+    nombre: str
+    escuela: str
+    integrantes: int
+    categoria: str
+    pagado: bool
+
+
+equipos = [
+    {"id": 1, "nombre": "Los Tornillos", "escuela": "Secundaria Técnica 14", "correo_contacto": "tornillos@escuela14.mx",
+     "integrantes": 4, "categoria": "sumo", "pagado": True},
+]
+
+
+# 201: se crea un equipo. pagado siempre arranca en False; correo_contacto se guarda pero no sale.
+@app.post("/equipos", response_model=EquipoPublico, status_code=201)
+def inscribir(datos: EquipoInscripcion):
+    # El molde no sabe qué categorías están abiertas: eso se revisa a mano.
+    if datos.categoria.strip().lower() not in CATEGORIAS_ABIERTAS:
+        raise HTTPException(status_code=422, detail=f"La categoría «{datos.categoria}» no está abierta. Abiertas: {', '.join(CATEGORIAS_ABIERTAS)}")
+    equipo = {"id": max(e["id"] for e in equipos) + 1, **datos.model_dump(), "pagado": False}
+    equipo["categoria"] = equipo["categoria"].strip().lower()
+    equipos.append(equipo)
+    return equipo
+
+
+# 200: el listado público. response_model=EquipoPublico deja fuera el correo de todos.
+@app.get("/equipos", response_model=list[EquipoPublico])
+def listar_equipos():
+    return equipos
+
+
+# 200: la tesorería marca el pago (es la única forma de cambiar pagado). 404 si no existe.
+@app.put("/equipos/{equipo_id}/pago", response_model=EquipoPublico)
+def marcar_pagado(equipo_id: int):
+    for equipo in equipos:
+        if equipo["id"] == equipo_id:
+            equipo["pagado"] = True
+            return equipo
+    raise HTTPException(status_code=404, detail=f"No existe el equipo {equipo_id}")
+
+
+# == Prueba: quien inscribe intenta marcarse pagado y mandar basura ==
+# $ uvicorn inscripciones:app --reload
+# INFO:     Will watch for changes in these directories: ['.../06-transferencia-torneo-de-robotica']
+# INFO:     Uvicorn running on http://127.0.0.1:8116 (Press CTRL+C to quit)
+# INFO:     Started reloader process [17184] using StatReload
+# INFO:     Started server process [5272]
+# INFO:     Waiting for application startup.
+# INFO:     Application startup complete.
+# > POST /equipos {"nombre": "Robo Lobos", "escuela": "Prepa 2", "correo_contacto": "lobos@prepa2.mx", "integrantes": 3, "categoria": "Rescate", "pagado": true}
+# < 201  {"id":2,"nombre":"Robo Lobos","escuela":"Prepa 2","integrantes":3,"categoria":"rescate","pagado":false}
+# > POST /equipos {"nombre": "Drones X", "escuela": "Prepa 5", "correo_contacto": "x@prepa5.mx", "integrantes": 3, "categoria": "drones"}
+# < 422  {"detail":"La categoría «drones» no está abierta. Abiertas: sumo, seguidor de línea, rescate"}
+# > POST /equipos {"nombre": "Equipo 47", "escuela": "Sec. 47", "correo_contacto": "no-es-correo", "integrantes": 9, "categoria": "sumo"}
+# < 422  {"detail":[{"type":"string_pattern_mismatch","loc":["body","correo_contacto"],"msg":"String should match pattern '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'","input":"no-es-correo","ctx":{"pattern":"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"}},{"type":"less_than_equal","loc":["body","integrantes"],"msg":"Input should be less than or equal to 6","input":9,"ctx":{"le":6}}]}
+# > GET /equipos
+# < 200  [{"id":1,"nombre":"Los Tornillos","escuela":"Secundaria Técnica 14","integrantes":4,"categoria":"sumo","pagado":true},{"id":2,"nombre":"Robo Lobos","escuela":"Prepa 2","integrantes":3,"categoria":"rescate","pagado":false}]
+# > PUT /equipos/2/pago
+# < 200  {"id":2,"nombre":"Robo Lobos","escuela":"Prepa 2","integrantes":3,"categoria":"rescate","pagado":true}
+# > GET /equipos
+# < 200  [{"id":1,"nombre":"Los Tornillos","escuela":"Secundaria Técnica 14","integrantes":4,"categoria":"sumo","pagado":true},{"id":2,"nombre":"Robo Lobos","escuela":"Prepa 2","integrantes":3,"categoria":"rescate","pagado":true}]
+# ^C
+# INFO:     127.0.0.1:56051 - "POST /equipos HTTP/1.1" 201 Created
+# INFO:     127.0.0.1:56052 - "POST /equipos HTTP/1.1" 422 Unprocessable Content
+# INFO:     127.0.0.1:56053 - "POST /equipos HTTP/1.1" 422 Unprocessable Content
+# INFO:     127.0.0.1:56054 - "GET /equipos HTTP/1.1" 200 OK
+# INFO:     127.0.0.1:56055 - "PUT /equipos/2/pago HTTP/1.1" 200 OK
+# INFO:     127.0.0.1:56056 - "GET /equipos HTTP/1.1" 200 OK
+# INFO:     Shutting down
+# INFO:     Waiting for application shutdown.
+# INFO:     Application shutdown complete.
+# INFO:     Finished server process [5272]
+
+# == Defiende tu diseño ==
+# 1. Dos moldes: EquipoInscripcion (entra) y EquipoPublico (sale). El campo que lo obligó fue
+#    «pagado»: con un solo molde, quien inscribe podría mandar "pagado": true y quedar pagado sin
+#    pasar por la tesorería (o, si no lo trae, el listado no lo mostraría). El correo empuja al
+#    revés: entra pero no debe salir.
+# 2. El correo queda bloqueado en response_model=EquipoPublico: FastAPI filtra la respuesta con ese
+#    molde, así que el correo no sale aunque el diccionario lo tenga. Es más confiable porque está
+#    en un solo lugar y aplica a cualquier endpoint que declare ese molde; acordarse de borrarlo
+#    a mano en cada endpoint falla el día que alguien agregue uno nuevo y se le olvide.
+# 3. Con lo que sé hasta ahora el molde garantiza que categoria sea texto, pero no que sea una de
+#    las abiertas. Eso lo reviso a mano en el endpoint contra CATEGORIAS_ABIERTAS (normalizando
+#    mayúsculas y espacios) y respondo 422 con las opciones válidas.
+
