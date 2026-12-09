@@ -1,7 +1,8 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-# Debe coincidir con String(200) de la columna libros.nombre.
+# Deben coincidir con String(200) de libros.nombre y String(300) de libros.portada.
 LARGO_MAXIMO_NOMBRE = 200
+LARGO_MAXIMO_PORTADA = 300
 
 
 def _nombre_no_vacio(nombre: str) -> str:
@@ -31,12 +32,14 @@ class LibroLeer(BaseModel):
     nombre: str
     autor_id: int
     editorial_id: int
+    portada: str | None
 
 
 class LibroCrear(BaseModel):
     nombre: str = Field(max_length=LARGO_MAXIMO_NOMBRE)
     autor_id: int
     editorial_id: int
+    portada: str | None = Field(default=None, max_length=LARGO_MAXIMO_PORTADA)
 
     @field_validator("nombre")
     @classmethod
@@ -48,6 +51,7 @@ class LibroActualizar(BaseModel):
     nombre: str | None = Field(default=None, max_length=LARGO_MAXIMO_NOMBRE)
     autor_id: int | None = None
     editorial_id: int | None = None
+    portada: str | None = Field(default=None, max_length=LARGO_MAXIMO_PORTADA)
 
     @field_validator("nombre")
     @classmethod

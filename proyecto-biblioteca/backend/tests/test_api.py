@@ -121,3 +121,10 @@ def test_la_semilla_deja_los_tres_libros_en_orden_por_id(cliente):
         "El llano en llamas",
         "Los recuerdos del porvenir",
     ]
+
+
+def test_los_libros_traen_su_portada_y_los_que_no_tienen_traen_null(cliente):
+    libros = cliente.get("/libros", params={"limit": 4}).json()
+    assert libros[0]["portada"] is None  # Pedro Páramo no tiene portada
+    assert libros[3]["portada"] == "/img/portadas/romper-el-circulo.jpg"
+    assert cliente.get(libros[3]["portada"]).status_code == 200

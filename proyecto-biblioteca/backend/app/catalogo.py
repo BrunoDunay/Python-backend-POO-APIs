@@ -5,8 +5,8 @@ class Catalogo:
     def __init__(self, sesion):
         self._sesion = sesion
 
-    def agregar_libro(self, nombre, autor_id, editorial_id):
-        libro = Libro(nombre=nombre, autor_id=autor_id, editorial_id=editorial_id)
+    def agregar_libro(self, nombre, autor_id, editorial_id, portada=None):
+        libro = Libro(nombre=nombre, autor_id=autor_id, editorial_id=editorial_id, portada=portada)
         self._sesion.add(libro)
         self._sesion.commit()
         return libro

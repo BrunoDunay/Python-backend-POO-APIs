@@ -173,13 +173,42 @@ function dibujar_navegacion(ruta) {
   }
 }
 
+function portada_de_tela(libro) {
+  return crear("div", { clase: "portada-de-tela", role: "img", "aria-label": `Portada de ${libro.nombre}` },
+    crear("span", { clase: "tela-titulo" }, libro.nombre),
+    crear("span", { clase: "tela-autor" }, nombre_de_autor(libro.autor_id)));
+}
+
+// La portada del libro; si no tiene, o si la imagen no carga, una portada de tela con su título.
+function portada(libro) {
+  if (!libro.portada) return portada_de_tela(libro);
+  const imagen = crear("img", { clase: "portada", src: libro.portada, alt: `Portada de ${libro.nombre}`, loading: "lazy" });
+  imagen.addEventListener("error", () => imagen.replaceWith(portada_de_tela(libro)), { once: true });
+  return imagen;
+}
+
+function encabezado(titulo, subtitulo) {
+  return crear("div", { clase: "encabezado-de-pagina" },
+    crear("h1", {}, titulo),
+    subtitulo ? crear("p", { clase: "subtitulo" }, subtitulo) : null);
+}
+
+function hero() {
+  const portadas = ["el-nombre-del-viento.jpg", "rayuela.jpg", "la-casa-de-los-espiritus.webp"];
+  return crear("section", { clase: "hero", "aria-label": "Bienvenida" },
+    crear("div", {},
+      crear("p", { clase: "hero-sobre" }, "Instituto Inadaptados"),
+      crear("h2", {}, "Tu próxima lectura ", crear("i", {}, "te está esperando")),
+      crear("p", {}, "Consulta el catálogo de la biblioteca sin cuenta: busca por autor y pide tu libro en el mostrador."),
+      crear("button", { clase: "boton", type: "button", onclick: () => document.getElementById("catalogo-libros")?.scrollIntoView({ behavior: "smooth" }) }, "Ver el catálogo")),
+    crear("div", { clase: "hero-portadas", "aria-hidden": "true" },
+      portadas.map((archivo) => crear("img", { src: `/img/portadas/${archivo}`, alt: "" }))));
+}
+
 // ---------------------------------------------------------------- 1. Catálogo
 
 async function vista_catalogo(turno) {
-  contenido.replaceChildren(
-    crear("h1", {}, "Catálogo"),
-    crear("p", { clase: "subtitulo" }, "Consulta los libros de la biblioteca. No necesitas cuenta."),
-    bloque_cargando("Cargando el catálogo…"));
+  contenido.replaceChildren(hero(), encabezado("Catálogo"), bloque_cargando("Cargando el catálogo…"));
 
   try {
     await cargar_nombres();
@@ -207,16 +236,16 @@ async function vista_catalogo(turno) {
         cuerpo = bloque_estado("El catálogo está vacío", "Todavía no hay libros dados de alta.");
       }
     } else {
-      cuerpo = crear("ul", { clase: "lista-libros" }, libros.map((libro) => crear("li", {},
+      cuerpo = crear("ul", { clase: "lista-libros", id: "catalogo-libros" }, libros.map((libro) => crear("li", {},
         crear("a", { clase: "libro", href: `#/libro/${libro.id}` },
+          portada(libro),
           crear("p", { clase: "libro-nombre" }, libro.nombre),
-          crear("p", { clase: "libro-dato" }, nombre_de_autor(libro.autor_id)),
-          crear("p", { clase: "libro-dato" }, nombre_de_editorial(libro.editorial_id))))));
+          crear("p", { clase: "libro-dato" }, nombre_de_autor(libro.autor_id))))));
     }
 
     contenido.replaceChildren(
-      crear("h1", {}, "Catálogo"),
-      crear("p", { clase: "subtitulo" }, "Consulta los libros de la biblioteca. No necesitas cuenta."),
+      hero(),
+      encabezado("Catálogo", "Consulta los libros de la biblioteca. No necesitas cuenta."),
       herramientas,
       cuerpo,
       (libros.length > 0 || estado.pagina_catalogo > 0)
@@ -224,7 +253,7 @@ async function vista_catalogo(turno) {
         : null);
   } catch (error) {
     if (turno !== estado.turno_de_dibujo) return;
-    contenido.replaceChildren(crear("h1", {}, "Catálogo"), bloque_estado("No se pudo cargar el catálogo", error.message, { error: true }));
+    contenido.replaceChildren(encabezado("Catálogo"), bloque_estado("No se pudo cargar el catálogo", error.message, { error: true }));
   }
 }
 
@@ -239,12 +268,14 @@ async function vista_detalle(turno, libro_id) {
     if (turno !== estado.turno_de_dibujo) return;
     contenido.replaceChildren(
       crear("p", {}, regresar),
-      crear("article", { clase: "tarjeta detalle" },
+      crear("article", { clase: "detalle" },
+        portada(libro),
+        crear("div", {},
         crear("h1", {}, libro.nombre),
         crear("dl", {},
           crear("dt", {}, "Autor"), crear("dd", {}, nombre_de_autor(libro.autor_id)),
           crear("dt", {}, "Editorial"), crear("dd", {}, nombre_de_editorial(libro.editorial_id)),
-          crear("dt", {}, "Número de libro"), crear("dd", { clase: "dato" }, libro.id))));
+          crear("dt", {}, "Número de libro"), crear("dd", { clase: "dato" }, libro.id)))));
   } catch (error) {
     if (turno !== estado.turno_de_dibujo) return;
     const titulo = error.codigo === 404 ? "Ese libro no existe" : "No se pudo cargar el libro";
@@ -312,8 +343,7 @@ function vista_login() {
   });
 
   contenido.replaceChildren(
-    crear("h1", {}, "Iniciar sesión"),
-    crear("p", { clase: "subtitulo" }, "Solo para la bibliotecaria: con tu sesión puedes dar de alta, editar y dar de baja libros."),
+    encabezado("Iniciar sesión", "Solo para la bibliotecaria: con tu sesión puedes dar de alta, editar y dar de baja libros."),
     crear("div", { style: "max-width: 420px" }, formulario));
   formulario.username.focus();
 }
@@ -326,7 +356,7 @@ async function vista_panel(turno) {
     ir_a("#/login");
     return;
   }
-  contenido.replaceChildren(crear("h1", {}, "Panel de la bibliotecaria"), bloque_cargando("Cargando los libros…"));
+  contenido.replaceChildren(encabezado("Panel de la bibliotecaria"), bloque_cargando("Cargando los libros…"));
 
   let libros;
   try {
@@ -334,7 +364,7 @@ async function vista_panel(turno) {
     libros = await pedir_pagina(estado.pagina_panel);
   } catch (error) {
     if (turno !== estado.turno_de_dibujo) return;
-    contenido.replaceChildren(crear("h1", {}, "Panel de la bibliotecaria"), bloque_estado("No se pudieron cargar los libros", error.message, { error: true }));
+    contenido.replaceChildren(encabezado("Panel de la bibliotecaria"), bloque_estado("No se pudieron cargar los libros", error.message, { error: true }));
     return;
   }
   if (turno !== estado.turno_de_dibujo) return;
@@ -350,10 +380,11 @@ async function vista_panel(turno) {
     const cuerpo = crear("tbody");
     for (const libro of libros) {
       const fila = crear("tr", {},
-        crear("td", { clase: "dato" }, libro.id),
-        crear("td", {}, libro.nombre),
+        crear("td", { clase: "miniatura" }, portada(libro)),
+        crear("td", {},
+          crear("div", { clase: "titulo-de-fila" }, libro.nombre),
+          crear("div", { clase: "dato-de-fila" }, `#${libro.id} · ${nombre_de_editorial(libro.editorial_id)}`)),
         crear("td", {}, nombre_de_autor(libro.autor_id)),
-        crear("td", {}, nombre_de_editorial(libro.editorial_id)),
         crear("td", {}, crear("div", { clase: "acciones" },
           crear("button", { clase: "boton boton-secundario boton-chico", type: "button", onclick: () => { estado.libro_en_edicion = libro; estado.mensaje_panel = null; dibujar(); } }, "Editar"),
           crear("button", { clase: "boton boton-peligro boton-chico", type: "button", onclick: () => dar_de_baja(libro, fila) }, "Dar de baja"))));
@@ -361,13 +392,12 @@ async function vista_panel(turno) {
     }
     tabla = crear("div", { clase: "tabla-envoltura" }, crear("table", {},
       crear("thead", {}, crear("tr", {},
-        crear("th", { clase: "dato" }, "#"), crear("th", {}, "Libro"), crear("th", {}, "Autor"), crear("th", {}, "Editorial"), crear("th", {}, "Acciones"))),
+        crear("th", {}, crear("span", { class: "visualmente-oculto" }, "Portada")), crear("th", {}, "Libro"), crear("th", {}, "Autor"), crear("th", {}, "Acciones"))),
       cuerpo));
   }
 
   contenido.replaceChildren(
-    crear("h1", {}, "Panel de la bibliotecaria"),
-    crear("p", { clase: "subtitulo" }, "Da de alta, edita o da de baja los libros del catálogo."),
+    encabezado("Panel de la bibliotecaria", "Da de alta, edita o da de baja los libros del catálogo."),
     crear("div", { clase: "panel" },
       crear("section", { "aria-label": "Libros" },
         tabla,
@@ -389,6 +419,7 @@ function formulario_de_libro() {
     campo("nombre", "Nombre", crear("input", { id: "nombre", name: "nombre", type: "text", value: libro ? libro.nombre : "" })),
     campo("autor_id", "Autor", crear("select", { id: "autor_id", name: "autor_id" }, opciones(estado.autores, "Elige un autor", libro?.autor_id))),
     campo("editorial_id", "Editorial", crear("select", { id: "editorial_id", name: "editorial_id" }, opciones(estado.editoriales, "Elige una editorial", libro?.editorial_id))),
+    campo("portada", "Portada (opcional)", crear("input", { id: "portada", name: "portada", type: "text", value: libro?.portada ?? "", placeholder: "/img/portadas/mi-libro.jpg o https://…" })),
     crear("div", { clase: "acciones" },
       libro ? crear("button", { clase: "boton boton-secundario", type: "button", onclick: () => { estado.libro_en_edicion = null; estado.mensaje_panel = null; dibujar(); } }, "Cancelar") : null,
       crear("button", { clase: "boton", type: "submit" }, libro ? "Guardar cambios" : "Dar de alta")));
@@ -403,6 +434,7 @@ function formulario_de_libro() {
       nombre: formulario.nombre.value,
       autor_id: como_numero(formulario.autor_id.value),
       editorial_id: como_numero(formulario.editorial_id.value),
+      portada: formulario.portada.value.trim() || null,
     };
     const boton = formulario.querySelector("button[type=submit]");
     boton.disabled = true;
@@ -464,7 +496,7 @@ async function dar_de_baja(libro, fila) {
     } else if (error.codigo === 404) {
       texto = `${error.message}: ya se había dado de baja. Recarga la lista.`;
     }
-    fila.after(crear("tr", { clase: "error-de-fila", role: "alert" }, crear("td", { colspan: 5 }, texto)));
+    fila.after(crear("tr", { clase: "error-de-fila", role: "alert" }, crear("td", { colspan: 4 }, texto)));
   }
 }
 
