@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Biblioteca Inadaptados</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;600;700&family=Source+Code+Pro:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <header class="barra">
+    <a class="marca" href="#/catalogo">
+      <span class="marca-sello" aria-hidden="true">BI</span>
+      <span>Biblioteca Inadaptados</span>
+    </a>
+    <nav class="navegacion" id="navegacion" aria-label="Principal"></nav>
+  </header>
+
+  <div class="aviso-global" id="aviso-global" role="status" hidden></div>
+
+  <main class="contenido" id="contenido" tabindex="-1"></main>
+
+  <dialog class="dialogo" id="dialogo-baja">
+    <form method="dialog">
+      <h2 class="dialogo-titulo">¿Dar de baja este libro?</h2>
+      <p class="dialogo-texto" id="dialogo-baja-texto"></p>
+      <div class="acciones">
+        <button class="boton boton-secundario" value="cancelar">Cancelar</button>
+        <button class="boton boton-peligro" value="confirmar">Sí, dar de baja</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

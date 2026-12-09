@@ -25,7 +25,8 @@ proyecto-biblioteca/
     │   ├── seguridad.py    bcrypt, JWT y el gafete bibliotecario_actual
     │   ├── catalogo.py     lógica del catálogo
     │   ├── migraciones.py  alembic upgrade/downgrade desde Python
-    │   └── excepciones.py
+    │   ├── excepciones.py
+    │   └── web/            el front: index.html, app.js y estilos.css (sin build)
     ├── alembic/ y alembic.ini
     ├── semilla.py          datos de ejemplo; se puede correr dos veces sin tronar
     ├── tests/              conftest.py y test_api.py

@@ -30,7 +30,11 @@ python iniciar.py
 ```
 
 Crea la base si no existe, aplica las migraciones (`alembic upgrade head`), siembra los datos de
-ejemplo si la base está vacía y levanta la API en http://127.0.0.1:8000 (documentación en `/docs`).
+ejemplo si la base está vacía y levanta todo en http://127.0.0.1:8000:
+
+- http://127.0.0.1:8000/ — el front: catálogo para el lector y panel para la bibliotecaria
+- http://127.0.0.1:8000/docs — la documentación de la API
+
 Se apaga con Ctrl+C.
 
 Para empezar con una base limpia: `python iniciar.py --desde-cero` (pide confirmación antes de borrar).
@@ -56,4 +60,10 @@ migraciones y la siembran. No tocan la base de desarrollo.
 | `CORREO_BIBLIOTECARIA` | Correo de la bibliotecaria que siembra la semilla | `ximena@inadaptados.mx` |
 | `CONTRASENA_BIBLIOTECARIA` | Su contraseña (se guarda hasheada con bcrypt) | `contrasena-de-ximena` |
 
-El contrato de la API para el front está en [docs/contrato-api.md](docs/contrato-api.md).
+## El front
+
+HTML, CSS y JavaScript sin build, sin Node y sin frameworks, en `backend/app/web/`. FastAPI lo
+sirve con `StaticFiles`, montado después de todas las rutas de la API. Habla con la API con rutas
+relativas y usa solo lo que dice el contrato: [docs/contrato-api.md](docs/contrato-api.md).
+
+Para entrar al panel: `ximena@inadaptados.mx` con la contraseña de `CONTRASENA_BIBLIOTECARIA`.

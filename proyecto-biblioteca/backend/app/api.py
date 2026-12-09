@@ -1,5 +1,8 @@
+from pathlib import Path
+
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.security import OAuth2PasswordRequestForm
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from app.basedatos import obtener_sesion
@@ -123,3 +126,10 @@ def eliminar_libro(
     sesion.delete(libro)
     sesion.commit()
     return None
+
+
+# El front (HTML, CSS y JS sin build) se monta al final, después de todas las rutas de
+# la API: así /libros, /login, /autores y /editoriales siguen contestando JSON y solo lo
+# que no es de la API cae aquí. html=True sirve index.html en /.
+CARPETA_WEB = Path(__file__).resolve().parent / "web"
+app.mount("/", StaticFiles(directory=CARPETA_WEB, html=True), name="web")
