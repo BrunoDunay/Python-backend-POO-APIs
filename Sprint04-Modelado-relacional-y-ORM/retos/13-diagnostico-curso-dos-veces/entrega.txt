@@ -1,0 +1,205 @@
+# Diagnóstico · El curso que aparece dos veces en la lista de quien se inscribió una
+# (poblar_diagnostico.py se reconstruyó con lo que describe el enunciado: 5 alumnos, 3 cursos
+#  y la hoja de la coordinación, más la captura repetida de Ximena en Python básico.)
+
+# ===== reporte.py (el de la coordinación, sin corregir) =====
+# REPORTE DE INSCRIPCIONES — coordinación académica
+# (no corrijas nada todavía: primero observa)
+
+from basedatos import Sesion
+from modelos import Alumno, Curso
+
+sesion = Sesion()
+
+print("CURSOS POR ALUMNO")
+for alumno in sesion.query(Alumno).order_by(Alumno.id).all():
+    cursos = [inscripcion.curso.nombre for inscripcion in alumno.inscripciones]
+    print(f"  {alumno.nombre}: {cursos}")
+
+print()
+print("INSCRITOS POR CURSO")
+for curso in sesion.query(Curso).order_by(Curso.id).all():
+    print(f"  {curso.nombre}: {len(curso.inscripciones)} inscritos")
+
+sesion.close()
+
+# PASO 1. Salida del reporte sin cambiar nada:
+# CURSOS POR ALUMNO
+#   Ximena Ruvalcaba: ['Python básico', 'Bases de datos', 'Python básico']
+#   Karla Pedroza: ['Python básico', 'Inglés técnico']
+#   Bruno Salas: ['Inglés técnico', 'Python básico']
+#   Regina Alvarado: ['Bases de datos', 'Inglés técnico']
+#   Fernanda Ocampo: []
+#
+# INSCRITOS POR CURSO
+#   Python básico: 4 inscritos
+#   Bases de datos: 2 inscritos
+#   Inglés técnico: 3 inscritos
+# Dónde deja de coincidir con la hoja: Ximena sale con Python básico dos veces (la hoja dice
+# Python básico y Bases de datos) y Python básico cuenta 4 inscritos (la hoja: Ximena, Karla y
+# Bruno = 3). Todo lo demás coincide.
+
+# PASO 2. HIPÓTESIS (antes de tocar nada): la tabla inscripciones tiene DOS filas para la pareja
+# (Ximena, Python básico). El reporte no inventa nada: recorre filas, y esa pareja se capturó dos
+# veces porque nada en la base impide repetirla. Por eso Ximena ve el curso dos veces y Python
+# básico cuenta una fila de más (4 en lugar de 3).
+
+# PASO 3. EXPERIMENTO MÍNIMO: las filas tal como están guardadas.
+# ===== ver_filas.py =====
+# PASO 3 · Experimento mínimo: las filas tal como están guardadas, no los totales.
+from basedatos import Sesion
+from modelos import Inscripcion
+
+sesion = Sesion()
+for inscripcion in sesion.query(Inscripcion).order_by(Inscripcion.alumno_id, Inscripcion.curso_id, Inscripcion.id).all():
+    print(f"  id={inscripcion.id}  alumno_id={inscripcion.alumno_id} ({inscripcion.alumno.nombre})  "
+          f"curso_id={inscripcion.curso_id} ({inscripcion.curso.nombre})")
+sesion.close()
+#   id=1  alumno_id=1 (Ximena Ruvalcaba)  curso_id=1 (Python básico)
+#   id=9  alumno_id=1 (Ximena Ruvalcaba)  curso_id=1 (Python básico)
+#   id=2  alumno_id=1 (Ximena Ruvalcaba)  curso_id=2 (Bases de datos)
+#   id=3  alumno_id=2 (Karla Pedroza)  curso_id=1 (Python básico)
+#   id=4  alumno_id=2 (Karla Pedroza)  curso_id=3 (Inglés técnico)
+#   id=6  alumno_id=3 (Bruno Salas)  curso_id=1 (Python básico)
+#   id=5  alumno_id=3 (Bruno Salas)  curso_id=3 (Inglés técnico)
+#   id=7  alumno_id=4 (Regina Alvarado)  curso_id=2 (Bases de datos)
+#   id=8  alumno_id=4 (Regina Alvarado)  curso_id=3 (Inglés técnico)
+# Se confirma: alumno_id=1 y curso_id=1 aparecen en dos filas (ids distintos).
+
+# PASO 4. CORRECCIÓN DE LAS DOS MITADES.
+# a) Que la base diga la verdad de hoy: se borra la repetida y se queda la más antigua.
+# ===== quitar_repetidas.py =====
+# PASO 4a · Que la base diga la verdad de hoy: de cada pareja alumno-curso repetida
+# se queda la inscripción más antigua (el id más bajo) y se borran las demás.
+from sqlalchemy import func
+
+from basedatos import Sesion
+from modelos import Inscripcion
+
+sesion = Sesion()
+primeras = (
+    sesion.query(func.min(Inscripcion.id))
+    .group_by(Inscripcion.alumno_id, Inscripcion.curso_id)
+)
+repetidas = sesion.query(Inscripcion).filter(Inscripcion.id.not_in(primeras)).all()
+print("Inscripciones repetidas encontradas:", [(i.id, i.alumno.nombre, i.curso.nombre) for i in repetidas])
+for inscripcion in repetidas:
+    sesion.delete(inscripcion)
+sesion.commit()
+print("Inscripciones que quedan:", sesion.query(Inscripcion).count())
+sesion.close()
+# Inscripciones repetidas encontradas: [(9, 'Ximena Ruvalcaba', 'Python básico')]
+# Inscripciones que quedan: 8
+# b) Que la base rechace el problema mañana: una restricción UNIQUE (alumno_id, curso_id) en
+#    Inscripcion, con su migración. Al programa que da de alta inscripciones le cambiaría que
+#    atrape el IntegrityError y avise «ya está inscrito» en lugar de tronar (lo hace
+#    GestorDeTareas.inscribir en la entrega final).
+#   class Inscripcion(Base):
+#       __tablename__ = "inscripciones"
+#       # La misma persona no se puede inscribir dos veces en el mismo curso: lo cuida la base.
+#       __table_args__ = (UniqueConstraint("alumno_id", "curso_id", name="uq_inscripciones_alumno_curso"),)
+#
+#       id: Mapped[int] = mapped_column(primary_key=True)
+#       alumno_id: Mapped[int] = mapped_column(ForeignKey("alumnos.id"))
+#       curso_id: Mapped[int] = mapped_column(ForeignKey("cursos.id"))
+#       # Se llena sola con la fecha del día: default para Python y server_default para la base
+#       # (así la migración también puede llenar las filas que ya existían).
+#       fecha_inscripcion: Mapped[date] = mapped_column(default=date.today, server_default=func.current_date())
+# INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+# INFO  [alembic.runtime.migration] Will assume transactional DDL.
+# INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+# INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+# INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+# INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+# INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+# INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+# INFO  [alembic.ddl.postgresql] Detected sequence named 'inscripciones_id_seq' as owned by integer column 'inscripciones(id)', assuming SERIAL and omitting
+# INFO  [alembic.ddl.postgresql] Detected sequence named 'cursos_id_seq' as owned by integer column 'cursos(id)', assuming SERIAL and omitting
+# INFO  [alembic.ddl.postgresql] Detected sequence named 'alumnos_id_seq' as owned by integer column 'alumnos(id)', assuming SERIAL and omitting
+# INFO  [alembic.ddl.postgresql] Detected sequence named 'tareas_id_seq' as owned by integer column 'tareas(id)', assuming SERIAL and omitting
+# INFO  [alembic.autogenerate.compare.constraints] Detected added unique constraint 'uq_inscripciones_alumno_curso' on '('alumno_id', 'curso_id')'
+#   Generating alembic/versions/cec60696e743_no_repite_la_misma_inscripcion.py ...  done
+"""no repite la misma inscripcion
+
+Revision ID: cec60696e743
+Revises: 22d37536f02d
+Create Date: 2026-12-08 21:45:57.474626
+
+"""
+from typing import Sequence, Union
+
+from alembic import op
+import sqlalchemy as sa
+
+
+# revision identifiers, used by Alembic.
+revision: str = 'cec60696e743'
+down_revision: Union[str, Sequence[str], None] = '22d37536f02d'
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
+
+def upgrade() -> None:
+    """Upgrade schema."""
+    # ### commands auto generated by Alembic - please adjust! ###
+    op.create_unique_constraint('uq_inscripciones_alumno_curso', 'inscripciones', ['alumno_id', 'curso_id'])
+    # ### end Alembic commands ###
+
+
+def downgrade() -> None:
+    """Downgrade schema."""
+    # ### commands auto generated by Alembic - please adjust! ###
+    op.drop_constraint('uq_inscripciones_alumno_curso', 'inscripciones', type_='unique')
+    # ### end Alembic commands ###
+# INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+# INFO  [alembic.runtime.migration] Will assume transactional DDL.
+# INFO  [alembic.runtime.migration] Running upgrade 22d37536f02d -> cec60696e743, no repite la misma inscripcion
+# El script que intenta provocar el problema otra vez, y el error que devuelve la base:
+# ===== provocar_repetida.py =====
+# PASO 4b · Intentar provocar el problema otra vez: inscribir de nuevo a Ximena en Python básico.
+from sqlalchemy.exc import IntegrityError
+
+from basedatos import Sesion
+from modelos import Inscripcion
+
+sesion = Sesion()
+sesion.add(Inscripcion(alumno_id=1, curso_id=1))
+try:
+    sesion.commit()
+    print("Se guardó (la base NO la rechazó)")
+except IntegrityError as error:
+    sesion.rollback()
+    print("La base la rechazó:")
+    print(" ", str(error.orig).splitlines()[0])
+    print(" ", str(error.orig).splitlines()[1])
+sesion.close()
+# La base la rechazó:
+#   llave duplicada viola restricción de unicidad «uq_inscripciones_alumno_curso»
+#   DETAIL:  Ya existe la llave (alumno_id, curso_id)=(1, 1).
+# alembic downgrade -1 y alembic upgrade head, después de mi corrección:
+# 22d37536f02d
+# cec60696e743 (head)
+# INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+# INFO  [alembic.runtime.migration] Will assume transactional DDL.
+# INFO  [alembic.runtime.migration] Running downgrade cec60696e743 -> 22d37536f02d, no repite la misma inscripcion
+# INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+# INFO  [alembic.runtime.migration] Will assume transactional DDL.
+# INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+# INFO  [alembic.runtime.migration] Will assume transactional DDL.
+# INFO  [alembic.runtime.migration] Running upgrade 22d37536f02d -> cec60696e743, no repite la misma inscripcion
+# INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+# INFO  [alembic.runtime.migration] Will assume transactional DDL.
+
+# PASO 5. Salida de reporte.py después de corregir.
+# CURSOS POR ALUMNO
+#   Ximena Ruvalcaba: ['Python básico', 'Bases de datos']
+#   Karla Pedroza: ['Python básico', 'Inglés técnico']
+#   Bruno Salas: ['Inglés técnico', 'Python básico']
+#   Regina Alvarado: ['Bases de datos', 'Inglés técnico']
+#   Fernanda Ocampo: []
+#
+# INSCRITOS POR CURSO
+#   Python básico: 3 inscritos
+#   Bases de datos: 2 inscritos
+#   Inglés técnico: 3 inscritos
+

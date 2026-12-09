@@ -1,0 +1,476 @@
+# SISTEMA DE GESTIÓN DE INADAPTADOS v6 — entrega final del Sprint 4
+# Base: PostgreSQL local. Para levantarlo desde cero: una base vacía + alembic upgrade head.
+
+# ===== basedatos.py =====
+import os
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+# La cadena de conexión vive aquí y en ningún otro archivo, con el driver escrito.
+# La contraseña sale de la variable de entorno PGPASSWORD para no subirla a git:
+#   PowerShell:  $env:PGPASSWORD = "tu-contraseña"      macOS/Linux:  export PGPASSWORD="tu-contraseña"
+CONTRASENA = os.environ.get("PGPASSWORD", "TU_CONTRASEÑA")
+URL_BASE_DE_DATOS = f"postgresql+psycopg://postgres:{CONTRASENA}@localhost:5432/inadaptados_sprint4"
+
+motor = create_engine(URL_BASE_DE_DATOS)
+Sesion = sessionmaker(bind=motor)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+# ===== modelos.py =====
+from datetime import date
+
+from sqlalchemy import ForeignKey, String, UniqueConstraint, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from basedatos import Base
+
+
+class Alumno(Base):
+    __tablename__ = "alumnos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(100))
+    email: Mapped[str] = mapped_column(String(120), unique=True)
+
+    # Uno a muchos: un alumno tiene muchas tareas y cada tarea es de un solo alumno.
+    # La clave foránea vive del lado de «muchos» (tareas.alumno_id): cada tarea guarda el
+    # número de su dueño. En alumnos no cabría: una columna guarda un solo valor y un
+    # alumno tiene varias tareas.
+    tareas: Mapped[list["Tarea"]] = relationship(back_populates="alumno", order_by="Tarea.id")
+    inscripciones: Mapped[list["Inscripcion"]] = relationship(back_populates="alumno", order_by="Inscripcion.id")
+    # Atajo de solo lectura: los cursos del alumno, pasando por la tabla intermedia inscripciones.
+    cursos: Mapped[list["Curso"]] = relationship(
+        secondary="inscripciones", back_populates="alumnos", viewonly=True, order_by="Curso.id"
+    )
+
+    def __repr__(self):
+        return f"<Alumno {self.id}: {self.nombre}>"
+
+
+class Tarea(Base):
+    __tablename__ = "tareas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    descripcion: Mapped[str] = mapped_column(String(200))
+    completada: Mapped[bool] = mapped_column(default=False)
+    # Herencia en una sola tabla: la columna tipo dice si la fila es una Tarea o una TareaUrgente.
+    tipo: Mapped[str] = mapped_column(String(20))
+    alumno_id: Mapped[int] = mapped_column(ForeignKey("alumnos.id"))
+
+    # El otro extremo del uno a muchos: de una tarea se llega a su único dueño.
+    alumno: Mapped["Alumno"] = relationship(back_populates="tareas")
+
+    __mapper_args__ = {"polymorphic_on": "tipo", "polymorphic_identity": "normal"}
+
+    def completar(self):
+        self.completada = True
+
+    def mostrar(self):
+        estado = "completada" if self.completada else "pendiente"
+        return f"{self.descripcion} - {estado}"
+
+    def __repr__(self):
+        return f"<Tarea {self.id}: {self.descripcion}>"
+
+
+class TareaUrgente(Tarea):
+    # Vive en la misma tabla tareas; para las tareas normales la columna queda vacía.
+    fecha_limite: Mapped[str | None] = mapped_column(String(30), nullable=True)
+
+    __mapper_args__ = {"polymorphic_identity": "urgente"}
+
+    def mostrar(self):
+        return f"¡URGENTE! {super().mostrar()} (vence el {self.fecha_limite})"
+
+
+class Curso(Base):
+    __tablename__ = "cursos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(100), unique=True)
+    profesor: Mapped[str] = mapped_column(String(100))
+
+    # Muchos a muchos con Alumno: ninguno de los dos «es dueño» del otro, así que la relación
+    # vive en una tercera tabla (inscripciones) con una clave foránea hacia cada lado.
+    inscripciones: Mapped[list["Inscripcion"]] = relationship(back_populates="curso", order_by="Inscripcion.id")
+    # Atajo de solo lectura (viewonly): se escribe creando Inscripcion, no tocando esta lista.
+    alumnos: Mapped[list["Alumno"]] = relationship(
+        secondary="inscripciones", back_populates="cursos", viewonly=True, order_by="Alumno.id"
+    )
+
+    def __repr__(self):
+        return f"<Curso {self.id}: {self.nombre}>"
+
+
+class Inscripcion(Base):
+    __tablename__ = "inscripciones"
+    # La misma persona no se puede inscribir dos veces en el mismo curso: lo cuida la base.
+    __table_args__ = (UniqueConstraint("alumno_id", "curso_id", name="uq_inscripciones_alumno_curso"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    alumno_id: Mapped[int] = mapped_column(ForeignKey("alumnos.id"))
+    curso_id: Mapped[int] = mapped_column(ForeignKey("cursos.id"))
+    # Se llena sola con la fecha del día: default para Python y server_default para la base
+    # (así la migración también puede llenar las filas que ya existían).
+    fecha_inscripcion: Mapped[date] = mapped_column(default=date.today, server_default=func.current_date())
+
+    # Los dos lados de la tabla intermedia: de una inscripción a su alumno y a su curso.
+    alumno: Mapped["Alumno"] = relationship(back_populates="inscripciones")
+    curso: Mapped["Curso"] = relationship(back_populates="inscripciones")
+
+    def __repr__(self):
+        return f"<Inscripcion alumno={self.alumno_id} curso={self.curso_id}>"
+
+
+# ===== gestor.py =====
+from sqlalchemy.exc import IntegrityError
+
+from excepciones import InscripcionRepetidaError, TareaNoEncontradaError
+from modelos import Inscripcion, Tarea, TareaUrgente
+
+
+class GestorDeTareas:
+    """El mismo gestor de siempre, ahora sobre una sesión: guarda en PostgreSQL."""
+
+    def __init__(self, sesion):
+        self._sesion = sesion
+
+    def agregar_tarea(self, descripcion, alumno):
+        tarea = Tarea(descripcion=descripcion, alumno=alumno)
+        self._sesion.add(tarea)
+        self._sesion.commit()
+        return tarea
+
+    def agregar_urgente(self, descripcion, fecha_limite, alumno):
+        tarea = TareaUrgente(descripcion=descripcion, fecha_limite=fecha_limite, alumno=alumno)
+        self._sesion.add(tarea)
+        self._sesion.commit()
+        return tarea
+
+    def listar_tareas(self):
+        for tarea in self._sesion.query(Tarea).order_by(Tarea.id).all():
+            print(" ", tarea.mostrar())
+
+    def marcar_completada(self, tarea_id):
+        tarea = self._sesion.get(Tarea, tarea_id)
+        if tarea is None:
+            raise TareaNoEncontradaError(f"No existe una tarea con el número {tarea_id}")
+        tarea.completar()
+        self._sesion.commit()
+
+    def total_pendientes(self):
+        return self._sesion.query(Tarea).filter_by(completada=False).count()
+
+    def inscribir(self, alumno, curso):
+        """Inscribe sin repetir: si la base rechaza la pareja, deshace y avisa con un error propio."""
+        inscripcion = Inscripcion(alumno=alumno, curso=curso)
+        self._sesion.add(inscripcion)
+        try:
+            self._sesion.commit()
+        except IntegrityError:
+            self._sesion.rollback()
+            raise InscripcionRepetidaError(f"{alumno.nombre} ya está inscrito en {curso.nombre}") from None
+        return inscripcion
+
+
+# ===== excepciones.py =====
+class TareaNoEncontradaError(Exception):
+    """Se pidió una tarea con un número que no existe."""
+
+
+class InscripcionRepetidaError(Exception):
+    """La misma persona ya está inscrita en ese curso."""
+
+
+# ===== main.py =====
+from basedatos import Sesion
+from excepciones import InscripcionRepetidaError, TareaNoEncontradaError
+from gestor import GestorDeTareas
+from modelos import Alumno, Curso, Inscripcion
+
+sesion = Sesion()
+
+ximena = Alumno(nombre="Ximena Ruvalcaba", email="ximena@inadaptados.mx")
+karla = Alumno(nombre="Karla Pedroza", email="karla@inadaptados.mx")
+emiliano = Alumno(nombre="Emiliano Rangel", email="emiliano@inadaptados.mx")
+sesion.add_all([ximena, karla, emiliano])
+sesion.commit()
+print("Alta:", ximena, karla, emiliano)
+
+gestor = GestorDeTareas(sesion)
+gestor.agregar_tarea("Entregar el corte de caja", ximena)
+gestor.agregar_tarea("Llamar a los proveedores de papelería", karla)
+gestor.agregar_urgente("Depositar la nómina", "jueves", ximena)
+gestor.marcar_completada(1)
+print("Tareas de la oficina:")
+gestor.listar_tareas()
+print("Pendientes:", gestor.total_pendientes())
+
+print(f"De {ximena.nombre} a sus tareas:")
+for tarea in ximena.tareas:
+    print("  -", tarea.mostrar(), "| dueño:", tarea.alumno.nombre)
+
+try:
+    gestor.marcar_completada(99)
+except TareaNoEncontradaError as error:
+    print("Aviso:", error)
+
+python_basico = Curso(nombre="Python básico", profesor="Rodrigo Delgado")
+bases_de_datos = Curso(nombre="Bases de datos", profesor="Ana Cardona")
+sesion.add_all([python_basico, bases_de_datos])
+sesion.commit()
+
+gestor.inscribir(karla, python_basico)
+gestor.inscribir(emiliano, python_basico)
+gestor.inscribir(emiliano, bases_de_datos)
+try:
+    gestor.inscribir(karla, python_basico)
+except InscripcionRepetidaError as error:
+    print("Aviso:", error)
+
+print("Cursos de cada alumno:")
+for alumno in sesion.query(Alumno).order_by(Alumno.id).all():
+    print(f"  {alumno.nombre} -> {[curso.nombre for curso in alumno.cursos]}")
+print("Alumnos de cada curso:")
+for curso in sesion.query(Curso).order_by(Curso.id).all():
+    print(f"  {curso.nombre} -> {[alumno.nombre for alumno in curso.alumnos]}")
+for inscripcion in sesion.query(Inscripcion).order_by(Inscripcion.id).all():
+    print(f"  {inscripcion.alumno.nombre} se inscribió a {inscripcion.curso.nombre} el {inscripcion.fecha_inscripcion}")
+
+sesion.close()
+
+
+# ===== alembic/env.py (los tres lugares que edité, marcados 1, 2 y 3) =====
+from logging.config import fileConfig
+
+from alembic import context
+from sqlalchemy import engine_from_config, pool
+
+# 1. Base y la dirección de la base vienen de basedatos.py; importar modelos los registra.
+from basedatos import Base, URL_BASE_DE_DATOS
+import modelos  # noqa: F401
+
+config = context.config
+# 2. La dirección de la base, la que vive en basedatos.py (el % se duplica por configparser).
+config.set_main_option("sqlalchemy.url", URL_BASE_DE_DATOS.replace("%", "%%"))
+
+if config.config_file_name is not None:
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
+
+# 3. El retrato de los modelos: Alembic compara esto contra la base para autogenerar.
+target_metadata = Base.metadata
+
+
+def run_migrations_offline() -> None:
+    context.configure(url=config.get_main_option("sqlalchemy.url"), target_metadata=target_metadata,
+                      literal_binds=True, dialect_opts={"paramstyle": "named"})
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+def run_migrations_online() -> None:
+    conectable = engine_from_config(config.get_section(config.config_ini_section, {}), prefix="sqlalchemy.", poolclass=pool.NullPool)
+    with conectable.connect() as conexion:
+        context.configure(connection=conexion, target_metadata=target_metadata)
+        with context.begin_transaction():
+            context.run_migrations()
+
+
+if context.is_offline_mode():
+    run_migrations_offline()
+else:
+    run_migrations_online()
+
+# ===== alembic/versions/ (una por migración) =====
+# ----- 22d37536f02d_agrega_fecha_inscripcion_a_inscripciones.py -----
+"""agrega fecha_inscripcion a inscripciones
+
+Revision ID: 22d37536f02d
+Revises: 3a8e2fb44eb1
+Create Date: 2026-12-08 21:44:59.995951
+
+"""
+from typing import Sequence, Union
+
+from alembic import op
+import sqlalchemy as sa
+
+
+# revision identifiers, used by Alembic.
+revision: str = '22d37536f02d'
+down_revision: Union[str, Sequence[str], None] = '3a8e2fb44eb1'
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
+
+def upgrade() -> None:
+    """Upgrade schema."""
+    # ### commands auto generated by Alembic - please adjust! ###
+    op.add_column('inscripciones', sa.Column('fecha_inscripcion', sa.Date(), server_default=sa.text('CURRENT_DATE'), nullable=False))
+    # ### end Alembic commands ###
+
+
+def downgrade() -> None:
+    """Downgrade schema."""
+    # ### commands auto generated by Alembic - please adjust! ###
+    op.drop_column('inscripciones', 'fecha_inscripcion')
+    # ### end Alembic commands ###
+
+# ----- 3a8e2fb44eb1_esquema_inicial_del_sistema_de_gestion.py -----
+"""esquema inicial del Sistema de Gestion
+
+Revision ID: 3a8e2fb44eb1
+Revises: 
+Create Date: 2026-12-08 21:44:43.608248
+
+"""
+from typing import Sequence, Union
+
+from alembic import op
+import sqlalchemy as sa
+
+
+# revision identifiers, used by Alembic.
+revision: str = '3a8e2fb44eb1'
+down_revision: Union[str, Sequence[str], None] = None
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
+
+def upgrade() -> None:
+    """Upgrade schema."""
+    # ### commands auto generated by Alembic - please adjust! ###
+    op.create_table('alumnos',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('nombre', sa.String(length=100), nullable=False),
+    sa.Column('email', sa.String(length=120), nullable=False),
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('email')
+    )
+    op.create_table('cursos',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('nombre', sa.String(length=100), nullable=False),
+    sa.Column('profesor', sa.String(length=100), nullable=False),
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('nombre')
+    )
+    op.create_table('inscripciones',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('alumno_id', sa.Integer(), nullable=False),
+    sa.Column('curso_id', sa.Integer(), nullable=False),
+    sa.ForeignKeyConstraint(['alumno_id'], ['alumnos.id'], ),
+    sa.ForeignKeyConstraint(['curso_id'], ['cursos.id'], ),
+    sa.PrimaryKeyConstraint('id')
+    )
+    op.create_table('tareas',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('descripcion', sa.String(length=200), nullable=False),
+    sa.Column('completada', sa.Boolean(), nullable=False),
+    sa.Column('tipo', sa.String(length=20), nullable=False),
+    sa.Column('alumno_id', sa.Integer(), nullable=False),
+    sa.Column('fecha_limite', sa.String(length=30), nullable=True),
+    sa.ForeignKeyConstraint(['alumno_id'], ['alumnos.id'], ),
+    sa.PrimaryKeyConstraint('id')
+    )
+    # ### end Alembic commands ###
+
+
+def downgrade() -> None:
+    """Downgrade schema."""
+    # ### commands auto generated by Alembic - please adjust! ###
+    op.drop_table('tareas')
+    op.drop_table('inscripciones')
+    op.drop_table('cursos')
+    op.drop_table('alumnos')
+    # ### end Alembic commands ###
+
+# ----- cec60696e743_no_repite_la_misma_inscripcion.py -----
+"""no repite la misma inscripcion
+
+Revision ID: cec60696e743
+Revises: 22d37536f02d
+Create Date: 2026-12-08 21:45:57.474626
+
+"""
+from typing import Sequence, Union
+
+from alembic import op
+import sqlalchemy as sa
+
+
+# revision identifiers, used by Alembic.
+revision: str = 'cec60696e743'
+down_revision: Union[str, Sequence[str], None] = '22d37536f02d'
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
+
+def upgrade() -> None:
+    """Upgrade schema."""
+    # ### commands auto generated by Alembic - please adjust! ###
+    op.create_unique_constraint('uq_inscripciones_alumno_curso', 'inscripciones', ['alumno_id', 'curso_id'])
+    # ### end Alembic commands ###
+
+
+def downgrade() -> None:
+    """Downgrade schema."""
+    # ### commands auto generated by Alembic - please adjust! ###
+    op.drop_constraint('uq_inscripciones_alumno_curso', 'inscripciones', type_='unique')
+    # ### end Alembic commands ###
+
+# ===== Comprobación desde una base vacía =====
+# alembic upgrade head:
+# INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+# INFO  [alembic.runtime.migration] Will assume transactional DDL.
+# INFO  [alembic.runtime.migration] Running upgrade  -> 3a8e2fb44eb1, esquema inicial del Sistema de Gestion
+# INFO  [alembic.runtime.migration] Running upgrade 3a8e2fb44eb1 -> 22d37536f02d, agrega fecha_inscripcion a inscripciones
+# INFO  [alembic.runtime.migration] Running upgrade 22d37536f02d -> cec60696e743, no repite la misma inscripcion
+# alembic history:
+# 22d37536f02d -> cec60696e743 (head), no repite la misma inscripcion
+# 3a8e2fb44eb1 -> 22d37536f02d, agrega fecha_inscripcion a inscripciones
+# <base> -> 3a8e2fb44eb1, esquema inicial del Sistema de Gestion
+# alembic downgrade -1 + alembic current, y alembic upgrade head + alembic current:
+# 22d37536f02d
+# cec60696e743 (head)
+# INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+# INFO  [alembic.runtime.migration] Will assume transactional DDL.
+# INFO  [alembic.runtime.migration] Running downgrade cec60696e743 -> 22d37536f02d, no repite la misma inscripcion
+# INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+# INFO  [alembic.runtime.migration] Will assume transactional DDL.
+# INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+# INFO  [alembic.runtime.migration] Will assume transactional DDL.
+# INFO  [alembic.runtime.migration] Running upgrade 22d37536f02d -> cec60696e743, no repite la misma inscripcion
+# INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+# INFO  [alembic.runtime.migration] Will assume transactional DDL.
+# python main.py:
+# Alta: <Alumno 1: Ximena Ruvalcaba> <Alumno 2: Karla Pedroza> <Alumno 3: Emiliano Rangel>
+# Tareas de la oficina:
+#   Entregar el corte de caja - completada
+#   Llamar a los proveedores de papelería - pendiente
+#   ¡URGENTE! Depositar la nómina - pendiente (vence el jueves)
+# Pendientes: 2
+# De Ximena Ruvalcaba a sus tareas:
+#   - Entregar el corte de caja - completada | dueño: Ximena Ruvalcaba
+#   - ¡URGENTE! Depositar la nómina - pendiente (vence el jueves) | dueño: Ximena Ruvalcaba
+# Aviso: No existe una tarea con el número 99
+# Aviso: Karla Pedroza ya está inscrito en Python básico
+# Cursos de cada alumno:
+#   Ximena Ruvalcaba -> []
+#   Karla Pedroza -> ['Python básico']
+#   Emiliano Rangel -> ['Python básico', 'Bases de datos']
+# Alumnos de cada curso:
+#   Python básico -> ['Karla Pedroza', 'Emiliano Rangel']
+#   Bases de datos -> ['Emiliano Rangel']
+#   Karla Pedroza se inscribió a Python básico el 2026-12-08
+#   Emiliano Rangel se inscribió a Python básico el 2026-12-08
+#   Emiliano Rangel se inscribió a Bases de datos el 2026-12-08
+
+# ===== Repositorio =====
+# https://github.com/BrunoDunay/Python-backend-POO-APIs (carpeta Sprint04-Modelado-relacional-y-ORM)
+# Commits del sprint:
+

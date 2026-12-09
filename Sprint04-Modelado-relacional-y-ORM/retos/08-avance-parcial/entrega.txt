@@ -1,0 +1,205 @@
+# Sistema de Gestión de Inadaptados v6 — avance parcial (Semana 7)
+# Corre contra la base PostgreSQL local (aquí: inadaptados_sprint4).
+
+# ===== basedatos.py =====
+import os
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+# La cadena de conexión vive aquí y en ningún otro archivo, con el driver escrito.
+# La contraseña sale de la variable de entorno PGPASSWORD para no subirla a git:
+#   PowerShell:  $env:PGPASSWORD = "tu-contraseña"      macOS/Linux:  export PGPASSWORD="tu-contraseña"
+CONTRASENA = os.environ.get("PGPASSWORD", "TU_CONTRASEÑA")
+URL_BASE_DE_DATOS = f"postgresql+psycopg://postgres:{CONTRASENA}@localhost:5432/inadaptados_sprint4"
+
+motor = create_engine(URL_BASE_DE_DATOS)
+Sesion = sessionmaker(bind=motor)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+# ===== modelos.py =====
+from sqlalchemy import ForeignKey, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from basedatos import Base
+
+
+class Alumno(Base):
+    __tablename__ = "alumnos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(100))
+    email: Mapped[str] = mapped_column(String(120), unique=True)
+
+    # Uno a muchos: un alumno tiene muchas tareas y cada tarea es de un solo alumno.
+    # La clave foránea vive del lado de «muchos» (tareas.alumno_id): cada tarea guarda el
+    # número de su dueño. En alumnos no cabría: una columna guarda un solo valor y un
+    # alumno tiene varias tareas.
+    tareas: Mapped[list["Tarea"]] = relationship(back_populates="alumno", order_by="Tarea.id")
+
+    def __repr__(self):
+        return f"<Alumno {self.id}: {self.nombre}>"
+
+
+class Tarea(Base):
+    __tablename__ = "tareas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    descripcion: Mapped[str] = mapped_column(String(200))
+    completada: Mapped[bool] = mapped_column(default=False)
+    # Herencia en una sola tabla: la columna tipo dice si la fila es una Tarea o una TareaUrgente.
+    tipo: Mapped[str] = mapped_column(String(20))
+    alumno_id: Mapped[int] = mapped_column(ForeignKey("alumnos.id"))
+
+    # El otro extremo del uno a muchos: de una tarea se llega a su único dueño.
+    alumno: Mapped["Alumno"] = relationship(back_populates="tareas")
+
+    __mapper_args__ = {"polymorphic_on": "tipo", "polymorphic_identity": "normal"}
+
+    def completar(self):
+        self.completada = True
+
+    def mostrar(self):
+        estado = "completada" if self.completada else "pendiente"
+        return f"{self.descripcion} - {estado}"
+
+    def __repr__(self):
+        return f"<Tarea {self.id}: {self.descripcion}>"
+
+
+class TareaUrgente(Tarea):
+    # Vive en la misma tabla tareas; para las tareas normales la columna queda vacía.
+    fecha_limite: Mapped[str | None] = mapped_column(String(30), nullable=True)
+
+    __mapper_args__ = {"polymorphic_identity": "urgente"}
+
+    def mostrar(self):
+        return f"¡URGENTE! {super().mostrar()} (vence el {self.fecha_limite})"
+
+
+# ===== gestor.py =====
+from modelos import Tarea, TareaUrgente
+
+
+class TareaNoEncontradaError(Exception):
+    pass
+
+
+class GestorDeTareas:
+    """El mismo gestor de siempre, ahora sobre una sesión: guarda en PostgreSQL."""
+
+    def __init__(self, sesion):
+        self._sesion = sesion
+
+    def agregar_tarea(self, descripcion, alumno):
+        tarea = Tarea(descripcion=descripcion, alumno=alumno)
+        self._sesion.add(tarea)
+        self._sesion.commit()
+        return tarea
+
+    def agregar_urgente(self, descripcion, fecha_limite, alumno):
+        tarea = TareaUrgente(descripcion=descripcion, fecha_limite=fecha_limite, alumno=alumno)
+        self._sesion.add(tarea)
+        self._sesion.commit()
+        return tarea
+
+    def listar_tareas(self):
+        for tarea in self._sesion.query(Tarea).order_by(Tarea.id).all():
+            print(" ", tarea.mostrar())
+
+    def marcar_completada(self, tarea_id):
+        tarea = self._sesion.get(Tarea, tarea_id)
+        if tarea is None:
+            raise TareaNoEncontradaError(f"No existe una tarea con el número {tarea_id}")
+        tarea.completar()
+        self._sesion.commit()
+
+    def total_pendientes(self):
+        return self._sesion.query(Tarea).filter_by(completada=False).count()
+
+
+# ===== crear_tablas.py =====
+from basedatos import Base, motor
+import modelos  # noqa: F401  importarlo es lo que registra los modelos en Base.metadata
+
+# Script de desarrollo: deja la base como recién nacida. Borra lo que haya.
+Base.metadata.drop_all(motor)
+Base.metadata.create_all(motor)
+print("Tablas registradas:", sorted(Base.metadata.tables))
+
+
+# ===== main.py =====
+from basedatos import Sesion
+from gestor import GestorDeTareas, TareaNoEncontradaError
+from modelos import Alumno
+
+sesion = Sesion()
+
+ximena = Alumno(nombre="Ximena Ruvalcaba", email="ximena@inadaptados.mx")
+karla = Alumno(nombre="Karla Pedroza", email="karla@inadaptados.mx")
+sesion.add_all([ximena, karla])
+sesion.commit()
+print("Alta:", ximena, karla)
+
+gestor = GestorDeTareas(sesion)
+gestor.agregar_tarea("Entregar el corte de caja", ximena)
+gestor.agregar_tarea("Llamar a los proveedores de papelería", karla)
+gestor.agregar_urgente("Depositar la nómina", "jueves", ximena)
+gestor.marcar_completada(1)
+
+print("Tareas de la oficina:")
+gestor.listar_tareas()
+print("Pendientes:", gestor.total_pendientes())
+
+# Navegar la relación en los dos sentidos
+print(f"De {ximena.nombre} a sus tareas:")
+for tarea in ximena.tareas:
+    print("  -", tarea.mostrar())
+print("De cada tarea a su dueño:")
+for tarea in karla.tareas + ximena.tareas:
+    print("  -", tarea.descripcion, "| dueño:", tarea.alumno.nombre)
+
+try:
+    gestor.marcar_completada(99)
+except TareaNoEncontradaError as error:
+    print("Aviso:", error)
+
+sesion.close()
+
+
+# ===== SALIDA DE: python crear_tablas.py, y después python main.py =====
+# Tablas registradas: ['alumnos', 'tareas']
+# Alta: <Alumno 1: Ximena Ruvalcaba> <Alumno 2: Karla Pedroza>
+# Tareas de la oficina:
+#   Entregar el corte de caja - completada
+#   Llamar a los proveedores de papelería - pendiente
+#   ¡URGENTE! Depositar la nómina - pendiente (vence el jueves)
+# Pendientes: 2
+# De Ximena Ruvalcaba a sus tareas:
+#   - Entregar el corte de caja - completada
+#   - ¡URGENTE! Depositar la nómina - pendiente (vence el jueves)
+# De cada tarea a su dueño:
+#   - Llamar a los proveedores de papelería | dueño: Karla Pedroza
+#   - Entregar el corte de caja | dueño: Ximena Ruvalcaba
+#   - Depositar la nómina | dueño: Ximena Ruvalcaba
+# Aviso: No existe una tarea con el número 99
+
+# ===== FICHA DE LA TABLA tareas (psql: \d tareas) =====
+#                                        Table "public.tareas"
+#     Column    |          Type          | Collation | Nullable |              Default
+# --------------+------------------------+-----------+----------+------------------------------------
+#  id           | integer                |           | not null | nextval('tareas_id_seq'::regclass)
+#  descripcion  | character varying(200) |           | not null |
+#  completada   | boolean                |           | not null |
+#  tipo         | character varying(20)  |           | not null |
+#  alumno_id    | integer                |           | not null |
+#  fecha_limite | character varying(30)  |           |          |
+# Indexes:
+#     "tareas_pkey" PRIMARY KEY, btree (id)
+# Foreign-key constraints:
+#     "tareas_alumno_id_fkey" FOREIGN KEY (alumno_id) REFERENCES alumnos(id)
+

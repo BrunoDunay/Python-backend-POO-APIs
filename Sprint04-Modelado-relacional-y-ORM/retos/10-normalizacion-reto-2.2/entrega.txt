@@ -1,0 +1,91 @@
+# Reto 2.2 — mudar la tabla heredada inscripciones_mal_hechas a tres tablas normalizadas.
+# (La tabla mal hecha está en inscripciones_mal_hechas.sql; se reconstruyó con las pistas del reto.)
+
+# ===== normalizar.py =====
+# Reto 2.2 — mudar la tabla heredada inscripciones_mal_hechas (8 filas)
+# a las tres tablas normalizadas: alumnos, cursos e inscripciones.
+from sqlalchemy import text
+
+from basedatos import Sesion
+from modelos import Alumno, Curso, Inscripcion
+
+sesion = Sesion()
+
+filas = sesion.execute(
+    text("SELECT alumno_nombre, alumno_email, curso_nombre, curso_profesor "
+         "FROM inscripciones_mal_hechas ORDER BY id")
+).all()
+print("Filas de la tabla mal hecha:", len(filas))
+
+# 1. Un Alumno por persona distinta y un Curso por curso distinto.
+#    Los diccionarios recuerdan cuáles ya se crearon (la llave es el correo o el nombre del curso).
+alumnos = {}
+cursos = {}
+for alumno_nombre, alumno_email, curso_nombre, curso_profesor in filas:
+    if alumno_email not in alumnos:
+        alumnos[alumno_email] = Alumno(nombre=alumno_nombre, email=alumno_email)
+    if curso_nombre not in cursos:
+        cursos[curso_nombre] = Curso(nombre=curso_nombre, profesor=curso_profesor)
+
+# 2. Un commit para que alumnos y cursos reciban su id.
+sesion.add_all(list(alumnos.values()) + list(cursos.values()))
+sesion.commit()
+
+# 3. Otra vuelta: una Inscripcion por renglón, con los id que ya existen.
+for _, alumno_email, curso_nombre, _ in filas:
+    sesion.add(Inscripcion(alumno_id=alumnos[alumno_email].id, curso_id=cursos[curso_nombre].id))
+
+# 4. Otro commit.
+sesion.commit()
+
+print("alumnos:", sesion.query(Alumno).count())
+print("cursos:", sesion.query(Curso).count())
+print("inscripciones:", sesion.query(Inscripcion).count())
+
+for curso in sesion.query(Curso).order_by(Curso.id).all():
+    print(f"{curso.nombre} ({curso.profesor}): "
+          f"{[alumno.nombre for alumno in curso.alumnos]}")
+
+sesion.close()
+
+
+# ===== normalizacion-2.2.md (mis respuestas) =====
+# 1. Filas de la tabla original: 8
+# 2. Personas distintas: 4 (Ximena, Karla, Bruno y Regina) | Cursos distintos: 3
+# 3. Veces que está escrito karla@inadaptados.mx: 2 | Veces que está escrito Ana Cardona: 3
+# 4. Columnas que describen algo que existe por su cuenta: alumno_nombre y alumno_email (el
+#    alumno), curso_nombre y curso_profesor (el curso).
+#    Columnas que describen la inscripción: ninguna propia; la inscripción es la pareja
+#    alumno-curso (y su id). Por eso, normalizada, solo guarda alumno_id y curso_id.
+# 5. Filas que tocaría un UPDATE para corregir el nombre de Ana Cardona
+#    en la tabla vieja: 3 (una por cada inscripción a Bases de datos)
+#    en el esquema nuevo (cuéntalas en la tabla cursos): 1
+# UPDATE 3
+
+# ===== Salidas de mi terminal =====
+# python normalizar.py:
+# Filas de la tabla mal hecha: 8
+# alumnos: 4
+# cursos: 3
+# inscripciones: 8
+# Python básico (Rodrigo Delgado): ['Ximena Ruvalcaba', 'Karla Pedroza', 'Bruno Salas']
+# Bases de datos (Ana Cardona): ['Ximena Ruvalcaba', 'Bruno Salas', 'Regina Alvarado']
+# Inglés técnico (Laura Méndez): ['Karla Pedroza', 'Regina Alvarado']
+# Consulta de reconstrucción (con su número de filas):
+# SELECT alumnos.nombre, alumnos.email, cursos.nombre AS curso, cursos.profesor
+# FROM inscripciones JOIN alumnos ON alumnos.id = inscripciones.alumno_id
+# JOIN cursos ON cursos.id = inscripciones.curso_id ORDER BY inscripciones.id;
+#       nombre      |         email         |     curso      |    profesor
+# ------------------+-----------------------+----------------+-----------------
+#  Ximena Ruvalcaba | ximena@inadaptados.mx | Python básico  | Rodrigo Delgado
+#  Ximena Ruvalcaba | ximena@inadaptados.mx | Bases de datos | Ana Cardona
+#  Karla Pedroza    | karla@inadaptados.mx  | Python básico  | Rodrigo Delgado
+#  Karla Pedroza    | karla@inadaptados.mx  | Inglés técnico | Laura Méndez
+#  Bruno Salas      | bruno@inadaptados.mx  | Bases de datos | Ana Cardona
+#  Bruno Salas      | bruno@inadaptados.mx  | Python básico  | Rodrigo Delgado
+#  Regina Alvarado  | regina@inadaptados.mx | Bases de datos | Ana Cardona
+#  Regina Alvarado  | regina@inadaptados.mx | Inglés técnico | Laura Méndez
+# (8 rows)
+# En el esquema nuevo, Ana Cardona está escrita una sola vez:
+# UPDATE 1
+

@@ -1,0 +1,88 @@
+# Reto 1.2 — pega cada archivo debajo de su encabezado, tal como corre en tu computadora.
+
+# ===== basedatos.py =====
+import os
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+# La cadena de conexión vive aquí y en ningún otro archivo, con el driver escrito.
+# La contraseña se lee de la variable de entorno PGPASSWORD para no subirla a git:
+#   Windows (PowerShell):  $env:PGPASSWORD = "tu-contraseña"
+#   macOS / Linux:         export PGPASSWORD="tu-contraseña"
+CONTRASENA = os.environ.get("PGPASSWORD", "TU_CONTRASEÑA")
+URL_BASE_DE_DATOS = f"postgresql+psycopg://postgres:{CONTRASENA}@localhost:5432/inadaptados_sprint4"
+
+motor = create_engine(URL_BASE_DE_DATOS)
+Sesion = sessionmaker(bind=motor)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+# ===== modelos.py =====
+from sqlalchemy import String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from basedatos import Base
+
+
+class Alumno(Base):
+    __tablename__ = "alumnos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(100))
+    email: Mapped[str] = mapped_column(String(120), unique=True)
+
+    def __repr__(self):
+        return f"<Alumno {self.id}: {self.nombre}>"
+
+
+# Debajo siguen Tarea y TareaUrgente exactamente como estaban: en este reto no se tocan.
+class Tarea:
+    def __init__(self, descripcion):
+        self.descripcion = descripcion
+        self.completada = False
+
+    def completar(self):
+        self.completada = True
+
+    def mostrar(self):
+        estado = "completada" if self.completada else "pendiente"
+        return f"{self.descripcion} - {estado}"
+
+
+class TareaUrgente(Tarea):
+    def __init__(self, descripcion, fecha_limite):
+        super().__init__(descripcion)
+        self.fecha_limite = fecha_limite
+
+    def mostrar(self):
+        return f"¡URGENTE! {super().mostrar()} (vence el {self.fecha_limite})"
+
+
+# ===== crear_tablas.py =====
+from basedatos import Base, motor
+import modelos  # noqa: F401  importarlo es lo que registra los modelos en Base.metadata
+
+# Script de desarrollo: deja la base como recién nacida. Borra lo que haya.
+Base.metadata.drop_all(motor)
+Base.metadata.create_all(motor)
+print("Tablas registradas:", sorted(Base.metadata.tables))
+
+
+# ===== SALIDA DE: python crear_tablas.py =====
+# Tablas registradas: ['alumnos']
+
+# ===== FICHA DE LA TABLA alumnos (psql: \d alumnos) =====
+#                                     Table "public.alumnos"
+#  Column |          Type          | Collation | Nullable |               Default
+# --------+------------------------+-----------+----------+-------------------------------------
+#  id     | integer                |           | not null | nextval('alumnos_id_seq'::regclass)
+#  nombre | character varying(100) |           | not null |
+#  email  | character varying(120) |           | not null |
+# Indexes:
+#     "alumnos_pkey" PRIMARY KEY, btree (id)
+#     "alumnos_email_key" UNIQUE CONSTRAINT, btree (email)
+
